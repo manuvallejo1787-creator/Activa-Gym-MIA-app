@@ -116,7 +116,8 @@ console.log('\n1b. EL PRESUPUESTO DE SALIDA — cambiar de modelo cambia cuánto
   // "Unterminated string in JSON". Manu lo vivía como "la IA no corre".
   ok(/const PISO = \{/.test(api), 'hay un piso de tokens de salida por modelo');
   ok(/"claude-opus-5": 8000/.test(api), 'Opus tiene 8000 de piso: escribe más largo y razona antes');
-  ok(/"claude-sonnet-5": 4000/.test(api), 'y Sonnet 4000');
+  ok(/"claude-sonnet-5": 6000/.test(api),
+    'y Sonnet 6000: con 4000 el generador de sesiones volvía truncado (medido en producción el 04/12)');
   ok(/Math\.max\(max_tokens \|\| 2000, PISO\[model\]/.test(api),
     'EL CONTROL DE FONDO: es un PISO, no un reemplazo. Si la pantalla pide más, se respeta; si pide menos, se sube');
   ok(/max_tokens: tokens,/.test(api) && !/max_tokens: max_tokens \|\| 2000/.test(api),

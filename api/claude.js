@@ -61,7 +61,13 @@ export default async function handler(req, res) {
     // El piso lo pone el SERVIDOR y no la pantalla, porque las pantallas
     // viejas siguen pidiendo los números que les alcanzaban con el modelo
     // anterior y no tienen por qué enterarse de que el modelo cambió.
-    const PISO = { "claude-opus-5": 8000, "claude-sonnet-5": 4000 };
+    // Sonnet sube a 6000: el generador de sesiones arma varios bloques con
+    // varios ejercicios cada uno, y con 4000 volvía truncado (medido el
+    // 04/12: truncado true a los 96 segundos). El arreglo de fondo es que el
+    // prompt ya no le pide a la IA el procedimiento de cada ejercicio —eso lo
+    // escribe la app sola— pero el piso queda holgado igual: que una sesión
+    // larga no se corte no puede depender de que nadie toque el prompt.
+    const PISO = { "claude-opus-5": 8000, "claude-sonnet-5": 6000 };
     const tokens = Math.max(max_tokens || 2000, PISO[model] || 2000);
 
     const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {

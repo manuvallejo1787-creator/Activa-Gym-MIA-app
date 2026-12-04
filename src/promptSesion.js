@@ -223,11 +223,23 @@ Respondé ÚNICAMENTE con este JSON (sin texto extra):
       "type": "uno de los tipos válidos",
       "params": { "series": "3", "reps": "10-12", "rpe": "7", "tempo": "2-0-1", "descanso": "90s" },
       "exercises": [
-        { "exId": "id_exacto_de_ese_bloque", "anotacion": "indicación técnica breve, específica para este cliente" }
+        { "exId": "id_exacto_de_ese_bloque", "anotacion": "" }
       ]
     }
   ],
   "razonamiento": "explicación breve (2-3 líneas)"
 }
+
+LA "anotacion" NO ES LA DESCRIPCIÓN DEL EJERCICIO
+La app ya escribe sola, para cada ejercicio, su procedimiento completo:
+posición inicial, ejecución, claves, qué evitar, tempo y equipo. Los saca de
+la ficha del ejercicio, iguales siempre. NO los repitas: si los escribís,
+ocupás todo el presupuesto de la respuesta, el JSON vuelve cortado y la sesión
+no se puede usar.
+
+"anotacion" es SOLO el ajuste para ESTE cliente, cuando lo hay: máximo quince
+palabras. Por ejemplo "sin pasar de 90° por el hombro", "empezá con la banda
+hasta que no haya dolor", "foco en la bajada". Si para ese ejercicio no hay
+nada particular que decirle a ESTE cliente, dejala vacía: "".
 ${bloqueInstruccion(instrucciones, nombrados)}`;
 }
