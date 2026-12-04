@@ -106,6 +106,37 @@ console.log('\n3. EL NAVEGADOR NO ELIGE EL MODELO — esto es dinero');
   ok(!/\bmodel\b/.test(cuerpo), 'y nunca el del modelo: el navegador no elige qué se paga');
 }
 
+console.log('\n1b. EL PRESUPUESTO DE SALIDA — cambiar de modelo cambia cuánto escribe');
+{
+  // EL ERROR QUE ESTO ARREGLA (04/12/2026)
+  // Se cambió el modelo a Opus y NO se revisó que el presupuesto de salida
+  // siguiera alcanzando. Opus razona antes de contestar y escribe más largo:
+  // con los 3200 tokens que pedía el análisis de evaluación, el JSON volvía
+  // cortado a la mitad de una frase. Medido en producción: 6914 caracteres y
+  // "Unterminated string in JSON". Manu lo vivía como "la IA no corre".
+  ok(/const PISO = \{/.test(api), 'hay un piso de tokens de salida por modelo');
+  ok(/"claude-opus-5": 8000/.test(api), 'Opus tiene 8000 de piso: escribe más largo y razona antes');
+  ok(/"claude-sonnet-5": 4000/.test(api), 'y Sonnet 4000');
+  ok(/Math\.max\(max_tokens \|\| 2000, PISO\[model\]/.test(api),
+    'EL CONTROL DE FONDO: es un PISO, no un reemplazo. Si la pantalla pide más, se respeta; si pide menos, se sube');
+  ok(/max_tokens: tokens,/.test(api) && !/max_tokens: max_tokens \|\| 2000/.test(api),
+    'y lo que se manda a Anthropic es el valor ya elevado');
+  ok(/el SERVIDOR y no la pantalla/.test(api),
+    'el piso lo pone el servidor: las pantallas viejas siguen pidiendo los números que les alcanzaban con el modelo anterior y no tienen por qué enterarse del cambio');
+}
+{
+  // "Se cortó por presupuesto" y "el modelo escribió algo inválido" son dos
+  // problemas distintos con dos arreglos distintos, y no se pueden distinguir
+  // mirando el texto.
+  ok(/data\.stop_reason === "max_tokens"/.test(api), 'el servidor detecta si la respuesta se cortó');
+  ok(/truncado, modelo: model, tokens_pedidos: tokens/.test(api),
+    'y se lo dice a la pantalla, junto con qué modelo y qué presupuesto usó');
+  ok(/if \(data\.truncado\)/.test(ai) && /se cortó por el límite de tokens/.test(ai),
+    'la pantalla distingue "se cortó" de "vino mal", en lugar de adivinar');
+  ok(!/reducí la cantidad de días/.test(ai),
+    'y ya no manda a reducir los días cuando el problema puede ser otro: un consejo equivocado hace perder más tiempo que no dar ninguno');
+}
+
 console.log('\n3b. LA RUEDA ETERNA — un pedido que no vuelve tiene que cortar');
 {
   // Manu, 04/12: "la IA no responde". Medido: respondía a los 87 segundos.

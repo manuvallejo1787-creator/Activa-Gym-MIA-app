@@ -48,6 +48,22 @@ export default async function handler(req, res) {
     };
     const model = MODELOS[tarea] || "claude-sonnet-5";
 
+    // ── PISO DE TOKENS DE SALIDA (04/12/2026) ───────────────────────────────
+    // EL ERROR QUE ESTO ARREGLA
+    // Al pasar a Opus cambié el modelo y NO revisé que el presupuesto de
+    // salida siguiera alcanzando. Opus razona antes de contestar y escribe más
+    // largo: con los 3200 tokens que pedía el análisis de evaluación, el JSON
+    // volvía cortado a la mitad de una frase y el parseo fallaba. Manu lo veía
+    // como "La IA devolvió una respuesta incompleta o cortada" y, desde su
+    // lado, como que la IA no corría.
+    // Medido en producción: mismo pedido, 6914 caracteres y JSON truncado.
+    //
+    // El piso lo pone el SERVIDOR y no la pantalla, porque las pantallas
+    // viejas siguen pidiendo los números que les alcanzaban con el modelo
+    // anterior y no tienen por qué enterarse de que el modelo cambió.
+    const PISO = { "claude-opus-5": 8000, "claude-sonnet-5": 4000 };
+    const tokens = Math.max(max_tokens || 2000, PISO[model] || 2000);
+
     const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
@@ -57,7 +73,7 @@ export default async function handler(req, res) {
       },
       body: JSON.stringify({
         model,
-        max_tokens: max_tokens || 2000,
+        max_tokens: tokens,
         system: system || "",
         messages: [{ role: "user", content: prompt }],
       }),
@@ -70,7 +86,12 @@ export default async function handler(req, res) {
 
     const data = await anthropicRes.json();
     const text = (data.content || []).map((b) => b.text || "").join("");
-    return res.status(200).json({ text });
+    // `stop_reason: "max_tokens"` significa que la respuesta se cortó por
+    // presupuesto, no que el modelo haya escrito algo mal. Son dos problemas
+    // distintos con dos arreglos distintos, y la pantalla no puede
+    // distinguirlos mirando el texto: se lo decimos.
+    const truncado = data.stop_reason === "max_tokens";
+    return res.status(200).json({ text, truncado, modelo: model, tokens_pedidos: tokens });
   } catch (e) {
     return res.status(500).json({ error: `Error del servidor: ${e.message}` });
   }

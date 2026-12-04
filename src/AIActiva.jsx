@@ -73,7 +73,12 @@ async function callClaude(userPrompt, maxTokens = 2000, tarea = null, topeSeg = 
   try {
     return JSON.parse(clean);
   } catch {
-    throw new Error("La IA devolvió una respuesta incompleta o cortada. Probá regenerar (o reducí la cantidad de días si el plan es muy largo).");
+    // El servidor nos dice si se cortó por presupuesto de tokens. Sin ese
+    // dato, el mensaje tenía que ser una conjetura ("incompleta o cortada") y
+    // mandaba a reducir los días aunque el problema fuera otro.
+    if (data.truncado)
+      throw new Error(`La respuesta se cortó por el límite de tokens (${data.tokens_pedidos} con ${data.modelo}). Probá de nuevo; si se repite, el pedido es demasiado grande para una sola llamada.`);
+    throw new Error("La IA devolvió algo que no se pudo leer como JSON. Probá regenerar.");
   }
 }
 
