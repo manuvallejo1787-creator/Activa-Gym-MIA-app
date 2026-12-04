@@ -31,7 +31,11 @@ export const ctxHistorial = (items, label) => {
 };
 
 // ─── LLAMADA A LA API (vía función serverless segura de Vercel) ──────────────
-async function callClaude(userPrompt, maxTokens = 2000) {
+// `tarea` decide QUÉ MODELO se usa, y lo decide el servidor: acá solo viaja el
+// nombre de la tarea. Si este archivo mandara el nombre del modelo, cualquiera
+// que abra la consola del navegador podría pedir el más caro y pagarlo esta
+// cuenta. La lista está en api/claude.js, con el porqué de cada elección.
+async function callClaude(userPrompt, maxTokens = 2000, tarea = null) {
   const response = await fetch("/api/claude", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -39,6 +43,7 @@ async function callClaude(userPrompt, maxTokens = 2000) {
       system: SYSTEM_PROMPT,
       prompt: userPrompt,
       max_tokens: maxTokens,
+      tarea,
     }),
   });
   const data = await response.json();
@@ -106,7 +111,7 @@ export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, 
       const prompt = armarPromptSesion({ cliente, periodizacion, faseIndex,
         tests, exs, historial, reglas, ejecucion, instrucciones });
 
-      const data = await callClaude(prompt, 2500);
+      const data = await callClaude(prompt, 2500, 'sesion_gym');
       setResult(data);
     } catch (e) {
       setError(e.message);
@@ -231,7 +236,7 @@ export function AIRazonadorClinico({
         testsEsp: evaluacion?.testsEsp || {},
         faseRehabActual: evaluacion?.faseRehab || '',
         historial, ctxReglasTexto: ctxReglas(reglas, 'rehab'),
-      }), 4000);
+      }), 4000, 'razonamiento_clinico');
       setAnalisis(data);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
@@ -245,7 +250,7 @@ export function AIRazonadorClinico({
         ocupacion: evaluacion?.ocupacion || '', deporte: evaluacion?.deporte || '',
         objetivoPaciente: evaluacion?.objetivo || '',
         ctxReglasTexto: ctxReglas(reglas, 'rehab'),
-      }), 8000);
+      }), 8000, 'plan_rehab');
       // La fusión descarta los ejercicios inventados ANTES de mostrar nada:
       // un id que no existe es un fisio abriendo la ficha y no encontrando el
       // ejercicio, con el paciente adelante.
@@ -570,7 +575,7 @@ REGLAS DEL FORMATO (si no se cumplen, el plan no se puede aplicar):
   "razonamiento": "justificación nutricional (2-3 líneas)"
 }`;
 
-      const data = await callClaude(prompt, 8000);
+      const data = await callClaude(prompt, 8000, 'nutricion');
       setResult(data);
     } catch (e) {
       setError(e.message);
@@ -769,7 +774,7 @@ INSTRUCCIONES CRÍTICAS:
 - En "falta_medir" listá SOLO lo que el bloque marca como "sin medir" o los datos crudos declaran ausentes. Si no falta nada, devolvé lista vacía. Nunca inventes mediciones pendientes.
 - Escribí en español rioplatense (voseo), directo y sin relleno. Nada de "es importante destacar" ni frases de transición vacías.`;
 
-      const data = await callClaude(prompt, 3200);
+      const data = await callClaude(prompt, 3200, 'analisis_evaluacion');
       setResult(data);
       onResult && onResult(data);
     } catch (e) {
