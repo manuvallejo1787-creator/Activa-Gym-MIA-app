@@ -199,6 +199,50 @@ const PLAN_MOTOR = {
   ok(/Tu trabajo NO es rehacerlo/.test(plano(sinAnalisis)), 'y la regla de fondo sigue');
 }
 
+console.log('\n4a. UNA REGIÓN POR LLAMADA — lo que arregla los 87 segundos');
+// MEDIDO EL 04/12/2026 EN EL NAVEGADOR DE MANU
+// La primera versión mandaba la biblioteca entera de todas las regiones con
+// 8000 tokens de salida: 87 segundos con una rueda girando y ni un cartel.
+// Él lo reportó como "la IA no responde", y desde su lado era exactamente eso:
+// 87 segundos sin señal es indistinguible de estar colgado.
+{
+  const DOS_REGIONES = {
+    ...PLAN_MOTOR,
+    fases_detalle: [
+      PLAN_MOTOR.fases_detalle[0],
+      { region: 'cervical', tejido: 'Cervicalgia mecánica', eva: 5,
+        objetivo: 'bajar irritabilidad',
+        fases: [{ fase: 'proteccion', label: 'Protección', semanaDesde: 1, semanaHasta: 2, semanas: 2,
+                  objetivo: 'desensibilizar', ejercicios: [], criterios: [] }] },
+    ],
+  };
+  const completo = promptEnriquecerPlan({ plan: DOS_REGIONES, regiones: ['hombro','cervical'] });
+  const soloHombro = promptEnriquecerPlan({ plan: DOS_REGIONES, regiones: ['hombro','cervical'], soloRegion: 'hombro' });
+
+  ok(soloHombro.length < completo.length,
+    `EL CONTROL DE FONDO: el pedido de una región es MÁS CHICO que el de todas (${Math.round(soloHombro.length/1000)} KB contra ${Math.round(completo.length/1000)} KB)`);
+  ok(/TRABAJÁS SOLO SOBRE LA REGIÓN "hombro"/.test(plano(soloHombro)),
+    'y le dice explícitamente que trabaje sobre una sola');
+  ok(/no las menciones ni las incluyas en tu respuesta/.test(plano(soloHombro)),
+    'y que no invente las otras, que las resuelve otra llamada');
+  ok(/REGIÓN "hombro"/.test(soloHombro) && !/REGIÓN "cervical"/.test(soloHombro),
+    'el detalle de fases que viaja es SOLO el de esa región');
+  ok(/REGIÓN "hombro"/.test(completo) && /REGIÓN "cervical"/.test(completo),
+    'y sin acotar siguen viajando las dos, para no romper el camino viejo');
+}
+{
+  // La fusión parcial NO puede avisar de las regiones que esta llamada no
+  // cubría: serían advertencias falsas que llenan la pantalla de ruido.
+  const salida = { por_region: [{ region: 'hombro', fases: [
+    { fase: 'proteccion', ejercicios: [{ id: 'rh_a01', param: '3×30s' }], criterios: [] }]}]};
+  const parcial = fusionarPlanConIA(PLAN_MOTOR, salida, ['hombro','cervical'], 'hombro');
+  ok(!/no devolvió nada/.test(parcial.avisos.join()),
+    'trabajando por región, NO avisa de las regiones que esa llamada no cubría: serían advertencias falsas');
+  const entero = fusionarPlanConIA(PLAN_MOTOR, { por_region: [] }, ['hombro']);
+  ok(/no devolvió nada para hombro/.test(entero.avisos.join()),
+    'pero sin acotar sí avisa: ahí la región faltante SÍ es un problema');
+}
+
 console.log('\n4b. LA FUSIÓN — el resultado cae DENTRO del plan, no al lado');
 {
   const salida = {

@@ -283,12 +283,27 @@ sobre ella: pedí la medición en "faltantes_evaluacion".`;
 // criterios de salida —que hoy son frases sueltas— en criterios medibles con
 // umbral. El resultado se funde dentro de `fases_detalle`, que es lo que la
 // pantalla de planes ya dibuja y deja editar.
+// ─── UNA REGIÓN POR LLAMADA ────────────────────────────────────────────────
+// MEDIDO EL 04/12/2026 EN EL NAVEGADOR DE MANU
+// La primera versión mandaba TODO junto: la biblioteca entera de todas las
+// regiones, 8000 tokens de salida, y un modelo que razona antes de contestar.
+// Resultado: 87 segundos con una rueda girando y ni un cartel. Manu lo
+// reportó como "la IA no responde", y tenía toda la razón desde su lado: 87
+// segundos sin señal es indistinguible de estar colgado.
+//
+// Ahora `soloRegion` acota el pedido a una región: el prompt baja a una
+// fracción, la respuesta llega en una fracción del tiempo, y la pantalla
+// puede mostrar "región 1 de 2" en lugar de no mostrar nada. El trabajo total
+// es parecido, pero deja de ser un bloque opaco.
 export function promptEnriquecerPlan({
   plan, analisis = null, resumenDeterminista = '', regiones = [],
   ctxReglasTexto = '', ocupacion = '', deporte = '', objetivoPaciente = '',
+  soloRegion = null,
 }) {
   const a = analisis || {};
-  const detalle = (plan?.fases_detalle || []).map(d => {
+  const detalle = (plan?.fases_detalle || [])
+    .filter(d => !soloRegion || d.region === soloRegion)
+    .map(d => {
     const fases = (d.fases || []).map(f =>
       `    · fase "${f.fase}" (${f.label}) — semanas ${f.semanaDesde} a ${f.semanaHasta} (${f.semanas} sem)\n` +
       `      objetivo: ${f.objetivo || '—'}\n` +
@@ -303,7 +318,7 @@ export function promptEnriquecerPlan({
   const hip = (a.hipotesis || []).map(h =>
     `${h.n}. [${h.probabilidad}] ${h.titulo} — ${h.fundamento}`).join('\n');
 
-  return `El plan de rehabilitación de este paciente YA ESTÁ ARMADO por el motor clínico: el horizonte, las semanas, el reparto de fases y el presupuesto de sesiones ya están decididos según el tejido evaluado. Tu trabajo NO es rehacerlo.
+  return `${soloRegion ? `TRABAJÁS SOLO SOBRE LA REGIÓN "${soloRegion}". Las demás regiones de este paciente las resuelve otra llamada: no las menciones ni las incluyas en tu respuesta.\n\n` : ''}El plan de rehabilitación de este paciente YA ESTÁ ARMADO por el motor clínico: el horizonte, las semanas, el reparto de fases y el presupuesto de sesiones ya están decididos según el tejido evaluado. Tu trabajo NO es rehacerlo.
 
 Tu trabajo es DOS cosas, y solo esas dos:
   A) elegir qué ejercicios de la biblioteca van en cada fase de cada región, para ESTE caso
@@ -335,7 +350,7 @@ Si la ocupación es parte del problema, también es parte del objetivo: la fase 
 ${'='.repeat(70)}
 BIBLIOTECA DE EJERCICIOS DE REHABILITACIÓN — ELEGÍ SOLO DE ACÁ
 ${'='.repeat(70)}
-${tablaBiblioteca(regiones)}
+${tablaBiblioteca(soloRegion ? [soloRegion] : regiones)}
 ${'='.repeat(70)}
 
 REGLA DE LA BIBLIOTECA (no negociable)
@@ -410,7 +425,7 @@ se entrena la demanda real de la persona. Elegí en consecuencia.`;
 // Esto escribe adentro de `fases_detalle`, que es lo que esa pantalla ya
 // dibuja y deja editar, y respeta la forma que el motor ya usa para que la
 // grilla, el puente con el gimnasio y el PDF sigan andando sin cambios.
-export function fusionarPlanConIA(plan, salida, regiones = []) {
+export function fusionarPlanConIA(plan, salida, regiones = [], soloRegion = null) {
   if (!plan || !salida) return { plan, cambios: 0, fantasmas: [], avisos: ['Sin salida de la IA: el plan queda como lo armó el motor'] };
 
   const validos = new Set();
@@ -424,7 +439,13 @@ export function fusionarPlanConIA(plan, salida, regiones = []) {
   const porRegion = new Map((salida.por_region || []).map(r => [r.region, r]));
   const fases_detalle = (plan.fases_detalle || []).map(d => {
     const ia = porRegion.get(d.region);
-    if (!ia) { avisos.push(`La IA no devolvió nada para ${d.region}: esa región queda con lo del motor`); return d; }
+    if (!ia) {
+      // `soloRegion` quiere decir que esta llamada cubría UNA región a
+      // propósito: las demás las resuelve otra llamada, así que callar es lo
+      // correcto. Avisar acá llenaría la pantalla de advertencias falsas.
+      if (!soloRegion) avisos.push(`La IA no devolvió nada para ${d.region}: esa región queda con lo del motor`);
+      return d;
+    }
     const porFase = new Map((ia.fases || []).map(f => [f.fase, f]));
     return {
       ...d,

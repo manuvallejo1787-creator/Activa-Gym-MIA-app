@@ -35,17 +35,35 @@ export const ctxHistorial = (items, label) => {
 // nombre de la tarea. Si este archivo mandara el nombre del modelo, cualquiera
 // que abra la consola del navegador podría pedir el más caro y pagarlo esta
 // cuenta. La lista está en api/claude.js, con el porqué de cada elección.
-async function callClaude(userPrompt, maxTokens = 2000, tarea = null) {
-  const response = await fetch("/api/claude", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      system: SYSTEM_PROMPT,
-      prompt: userPrompt,
-      max_tokens: maxTokens,
-      tarea,
-    }),
-  });
+async function callClaude(userPrompt, maxTokens = 2000, tarea = null, topeSeg = 150) {
+  // LÍMITE DE TIEMPO (04/12/2026)
+  // Sin esto, un pedido que no vuelve deja la rueda girando para siempre y
+  // quien mira no tiene cómo distinguir "está pensando" de "se colgó". Manu lo
+  // vivió: 87 segundos medidos, sin ninguna señal, y lo dio por muerto. Un
+  // corte con un mensaje claro es peor que una respuesta y MUCHO mejor que el
+  // silencio.
+  const corte = new AbortController();
+  const reloj = setTimeout(() => corte.abort(), topeSeg * 1000);
+  let response;
+  try {
+    response = await fetch("/api/claude", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: corte.signal,
+      body: JSON.stringify({
+        system: SYSTEM_PROMPT,
+        prompt: userPrompt,
+        max_tokens: maxTokens,
+        tarea,
+      }),
+    });
+  } catch (e) {
+    if (e.name === 'AbortError')
+      throw new Error(`La IA no respondió en ${topeSeg} segundos. Probá de nuevo; si vuelve a pasar, armá el plan con menos regiones a la vez.`);
+    throw e;
+  } finally {
+    clearTimeout(reloj);
+  }
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.error || `Error ${response.status}`);
@@ -224,6 +242,7 @@ export function AIRazonadorClinico({
   const [error, setError]     = useState(null);
   const [analisis, setAnalisis] = useState(null);
   const [fusion, setFusion]     = useState(null);
+  const [progreso, setProgreso] = useState(null);
 
   const regs = regiones.length ? regiones
     : (plan?.fases_detalle || []).map(d => d.region).filter(Boolean);
@@ -236,28 +255,55 @@ export function AIRazonadorClinico({
         testsEsp: evaluacion?.testsEsp || {},
         faseRehabActual: evaluacion?.faseRehab || '',
         historial, ctxReglasTexto: ctxReglas(reglas, 'rehab'),
-      }), 4000, 'razonamiento_clinico');
+      }), 4000, 'razonamiento_clinico', 150);
       setAnalisis(data);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
 
+  // UNA REGIÓN POR LLAMADA (04/12/2026)
+  // Antes era UNA sola llamada con la biblioteca entera de todas las regiones
+  // y 8000 tokens de salida: 87 segundos medidos en el navegador de Manu, sin
+  // ninguna señal en pantalla. Ahora cada región es un pedido chico, el avance
+  // se ve mientras corre, y si una falla las anteriores ya están hechas en
+  // lugar de perderse todo.
   const mejorar = async () => {
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setFusion(null);
+    const aMejorar = regs.length ? regs : [null];
+    let acumulado = plan, cambios = 0, fantasmas = [], avisos = [], enCurso = null;
     try {
-      const salida = await callClaude(promptEnriquecerPlan({
-        plan, analisis, resumenDeterminista, regiones: regs,
-        ocupacion: evaluacion?.ocupacion || '', deporte: evaluacion?.deporte || '',
-        objetivoPaciente: evaluacion?.objetivo || '',
-        ctxReglasTexto: ctxReglas(reglas, 'rehab'),
-      }), 8000, 'plan_rehab');
-      // La fusión descarta los ejercicios inventados ANTES de mostrar nada:
-      // un id que no existe es un fisio abriendo la ficha y no encontrando el
-      // ejercicio, con el paciente adelante.
-      setFusion(fusionarPlanConIA(plan, salida, regs));
+      for (let i = 0; i < aMejorar.length; i++) {
+        const region = aMejorar[i];
+        enCurso = region;
+        setProgreso({ i: i + 1, de: aMejorar.length, region });
+        const salida = await callClaude(promptEnriquecerPlan({
+          plan: acumulado, analisis, resumenDeterminista, regiones: regs,
+          soloRegion: region,
+          ocupacion: evaluacion?.ocupacion || '', deporte: evaluacion?.deporte || '',
+          objetivoPaciente: evaluacion?.objetivo || '',
+          ctxReglasTexto: ctxReglas(reglas, 'rehab'),
+        }), 3500, 'plan_rehab');
+        // La fusión descarta los ejercicios inventados ANTES de mostrar nada:
+        // un id que no existe es un fisio abriendo la ficha y no encontrando
+        // el ejercicio, con el paciente adelante.
+        const r = fusionarPlanConIA(acumulado, salida, regs, region);
+        acumulado = r.plan; cambios += r.cambios;
+        fantasmas = [...fantasmas, ...r.fantasmas];
+        avisos = [...avisos, ...r.avisos];
+      }
+      setFusion({ plan: acumulado, cambios, fantasmas, avisos });
       setPaso(2);
-    } catch (e) { setError(e.message); }
-    finally { setLoading(false); }
+    } catch (e) {
+      // Si se cortó en la región 2, lo de la región 1 YA ESTÁ HECHO: se
+      // muestra en lugar de tirarlo. Perder trabajo bueno por un error
+      // posterior es lo que hace que nadie vuelva a tocar el botón.
+      if (cambios > 0) {
+        setFusion({ plan: acumulado, cambios, fantasmas,
+          avisos: [...avisos, `Se cortó en "${enCurso}": ${e.message} — lo de las regiones anteriores quedó hecho.`] });
+        setPaso(2);
+      } else setError(e.message);
+    }
+    finally { setLoading(false); setProgreso(null); }
   };
 
   const COLOR_PROB = { alta:R, 'moderada-alta':AM, moderada:'#CA8A04', baja:G3 };
@@ -297,7 +343,21 @@ export function AIRazonadorClinico({
         </div>
       )}
 
-      {loading && <Spinner msg={paso===1?'Interpretando hallazgos y rankeando hipótesis...':'Eligiendo ejercicios y midiendo los criterios...'}/>}
+      {loading && (
+        <div>
+          <Spinner msg={paso===1
+            ? 'Interpretando hallazgos y rankeando hipótesis...'
+            : progreso
+              ? `Región ${progreso.i} de ${progreso.de}${progreso.region?` · ${progreso.region}`:''} — eligiendo ejercicios y midiendo criterios...`
+              : 'Preparando...'}/>
+          {/* Decir cuánto tarda es la diferencia entre "está pensando" y "se
+              colgó". Sin este cartel, Manu dio por muerta una llamada que
+              estaba funcionando bien: 87 segundos de rueda sin texto. */}
+          <div style={{fontSize:10,color:G4,textAlign:'center',marginTop:5}}>
+            El razonamiento clínico tarda entre 30 y 90 segundos por región. No cierres esta pantalla.
+          </div>
+        </div>
+      )}
 
       {/* ─── PASO 1 ──────────────────────────────────────────────────────── */}
       {!loading && paso===1 && !analisis && resumenDeterminista && (

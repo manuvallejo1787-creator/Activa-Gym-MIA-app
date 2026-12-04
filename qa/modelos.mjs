@@ -72,7 +72,13 @@ console.log('\n2. LOS CINCO LLAMADOS DECLARAN SU TAREA');
   // "rehab" en vez de "plan_rehab" — y la prueba PASABA igual, porque "rehab:"
   // es un pedazo de "plan_rehab:" en la lista del servidor. Un control que se
   // puede aprobar con media palabra no controla nada.
-  const declaradas = [...new Set(llamados.map(l => (l.match(/,\s*'([a-z_]+)'\s*\)\s*;$/) || [])[1]).filter(Boolean))];
+  // El nombre de la tarea puede venir seguido de un tope de tiempo opcional:
+  //   callClaude(p, 4000, 'razonamiento_clinico')
+  //   callClaude(p, 4000, 'razonamiento_clinico', 150)
+  // La primera versión exigía el paréntesis PEGADO al nombre y dejó de ver el
+  // llamado del razonador en cuanto se le agregó el tope. El arnés lo cazó al
+  // instante, que es para lo que está.
+  const declaradas = [...new Set(llamados.map(l => (l.match(/,\s*'([a-z_]+)'\s*(?:,\s*\d+\s*)?\)\s*;$/) || [])[1]).filter(Boolean))];
   const enLista = declaradas.filter(t => new RegExp(`^\\s{6}${t}:\\s*"claude-`, 'm').test(api));
   ok(declaradas.length === 5 && declaradas.length === enLista.length,
     `EL CONTROL QUE EVITA UN RUTEO FANTASMA: las ${declaradas.length} tareas que la app nombra existen EXACTAS en la lista del servidor (${declaradas.join(', ')})`);
@@ -90,9 +96,30 @@ console.log('\n3. EL NAVEGADOR NO ELIGE EL MODELO — esto es dinero');
     'y una tarea desconocida cae al modelo BARATO, no al caro: equivocarse tiene que costar poco');
   ok(!/model:\s*req\.body/.test(api) && !/model:\s*".*4-6"/.test(api),
     'y no hay forma de que un nombre de modelo llegue desde afuera');
-  const cuerpo = ai.slice(ai.indexOf('async function callClaude'), ai.indexOf('async function callClaude') + 700);
-  ok(/tarea,/.test(cuerpo) && !/model/.test(cuerpo),
-    'del lado del navegador viaja el NOMBRE DE LA TAREA y nunca el del modelo');
+  // Se mira la función ENTERA, no los primeros N caracteres: la primera
+  // versión cortaba a 700 y dejó de ver el `tarea,` en cuanto la función
+  // creció con el límite de tiempo. Una ventana de tamaño fijo sobre código
+  // que cambia es una prueba con fecha de vencimiento.
+  const ini = ai.indexOf('async function callClaude');
+  const cuerpo = ai.slice(ini, ai.indexOf('\n}', ini));
+  ok(/tarea,/.test(cuerpo), 'del lado del navegador viaja el NOMBRE DE LA TAREA');
+  ok(!/\bmodel\b/.test(cuerpo), 'y nunca el del modelo: el navegador no elige qué se paga');
+}
+
+console.log('\n3b. LA RUEDA ETERNA — un pedido que no vuelve tiene que cortar');
+{
+  // Manu, 04/12: "la IA no responde". Medido: respondía a los 87 segundos.
+  // Sin corte, un pedido que de verdad se cuelga deja la rueda girando para
+  // siempre, y no hay forma de distinguir una cosa de la otra.
+  const ini = ai.indexOf('async function callClaude');
+  const cuerpo = ai.slice(ini, ai.indexOf('\n}', ini));
+  ok(/AbortController/.test(cuerpo) && /signal: corte\.signal/.test(cuerpo),
+    'el pedido se puede cortar');
+  ok(/topeSeg = 150/.test(cuerpo), 'con un tope por defecto de 150 segundos, holgado sobre los 87 medidos');
+  ok(/AbortError/.test(cuerpo) && /no respondió en/.test(cuerpo),
+    'y al cortar devuelve un mensaje que se entiende, no un error del navegador');
+  ok(/clearTimeout\(reloj\)/.test(cuerpo) && /finally/.test(cuerpo),
+    'y el reloj se limpia siempre, también cuando la respuesta llega bien: si no, cada llamado deja un temporizador vivo');
 }
 
 console.log('\n4. La API key sigue donde tiene que estar');
