@@ -59,22 +59,37 @@ const EVALUADOS = { criterios: [
   { id: 'c1', estado: 'no_cumplido', valor: '95°' },
   { id: 'c2', estado: 'pendiente', valor: null },
 ]};
+// La forma REAL del plan, la que produce el motor clínico y la que la pantalla
+// de planes dibuja: fases_detalle[].fases[].ejercicios[].
+// La primera versión de este informe leía una forma inventada por la IA que
+// ninguna otra parte del sistema usaba, así que el PDF salía vacío y nadie
+// entendía por qué. Probar contra la forma real es lo que evita eso.
 const PROGRAMA = {
-  titulo: 'Rehabilitación de miembro superior derecho', objetivo_global: 'Volver a cocinar y coser sin que el sistema se irrite',
-  semanas_total: 12, sesiones_total: 22, regiones: ['hombro', 'cervical'],
-  progresion: ['Movilidad', 'Isométricos', 'Fuerza', 'Prensión y transporte', 'Simulación laboral'],
-  fases: [{ k: 'proteccion', label: 'Protección', semanas: '1-3', sesiones: 6, frecuencia: '2/semana',
-    objetivo: 'Bajar irritabilidad sin descondicionar',
-    criterios_para_salir: [{ id: 'c1', eje: 'rom', que: 'Abducción activa', operador: '>=', umbral: 120, porque: 'piso para cargar' }],
-    sesiones_detalle: [{ n: 1, titulo: 'Movilidad y activación', vigilar: 'irradiación por debajo del codo',
-      bloques: [{ tipo: 'movilidad', ejercicios: [
-        { id: 'rc_a04', param: '3×10 · hold 5s', nota: 'sin llegar al tope' },
-        { id: 'inventado_99', param: '3×10' },
-      ]}]}]}],
-  faltan_en_biblioteca: [{ nombre: 'Slider del nervio mediano', para_que: 'neurodinamia en protección', fase: 'proteccion' }],
+  nombre: 'Plan clínico medio plazo · 12 semanas',
+  objetivo_general: 'Volver a cocinar y coser sin que el sistema se irrite',
+  semanas: 12, sesiones_presupuestadas: 22,
+  fases_detalle: [{
+    region: 'hombro', tejido: 'Tendinopatía calcificada supraespinoso',
+    objetivo: 'volver a trabajar sin dolor',
+    fases: [{
+      fase: 'proteccion', label: 'Protección', semanaDesde: 1, semanaHasta: 3, semanas: 3,
+      objetivo: 'Bajar irritabilidad sin descondicionar',
+      porque: 'El componente neural domina: primero desensibilizar',
+      ejercicios: [
+        { id: 'rc_a04', nombre: 'Retracción cervical en supino', param: '3×10 · hold 5s', notas: 'sin llegar al tope', origen: 'ia' },
+        { id: 'inventado_99', nombre: null, param: '3×10', origen: 'ia' },
+      ],
+      criterios: [
+        { id: 'c1', eje: 'rom', que: 'Abducción activa de hombro', metrica: 'rom_grados', operador: '>=', umbral: 150, lado: 'derecho', porque: 'techo funcional para su trabajo' },
+        { id: 'c2', eje: 'neural', que: 'Sin aumento de irradiación distal', metrica: 'sin_empeorar', operador: 'cumplido', umbral: null, porque: 'el criterio que no se puede saltear' },
+      ],
+      criterios_texto: ['Mejoría del dolor en elevación', 'Tolerancia a isométricos'],
+    }],
+  }],
+  faltan_en_biblioteca: [{ nombre: 'Slider del nervio mediano', para_que: 'neurodinamia en protección', region: 'hombro', fase: 'proteccion' }],
   educacion_paciente: ['Molestia 3-4/10 durante el ejercicio es aceptable y no es daño'],
   dosis_fuera_de_sesion: 'Bajar a 4 horas diarias de costura durante las primeras 3 semanas',
-  razonamiento: 'Se prioriza la desensibilización antes de cargar porque el componente neural domina el cuadro',
+  notas: 'Se prioriza la desensibilización antes de cargar porque el componente neural domina el cuadro',
 };
 
 const html = informeRehabHTML({
@@ -98,17 +113,22 @@ console.log('\n1. EL ORDEN — lo que no se puede dejar pasar va primero');
 
 console.log('\n2. CADA EJERCICIO CON SU PROCEDIMIENTO, no solo el nombre');
 {
-  ok(/Retracción cervical en supino/.test(p),
-    'el nombre sale de la biblioteca a partir del id (rc_a04), no del texto de la IA');
-  ok(/Chin tuck suave en decúbito/.test(p),
+  ok(/Retracción cervical en supino/.test(T),
+    'el nombre sale de la biblioteca a partir del id (rc_a04), no del texto que escribió la IA');
+  ok(/Chin tuck suave en decúbito/.test(T),
     'EL CONTROL QUE ARREGLA LA QUEJA: sale el PROCEDIMIENTO del ejercicio. Un nombre no alcanza para ejecutarlo');
-  ok(/3×10 · hold 5s/.test(p), 'con el parámetro que puso el programa');
+  ok(/3×10 · hold 5s/.test(T), 'con el parámetro que puso el programa');
   ok(/Para este paciente: sin llegar al tope/.test(T),
     'y la nota específica de este paciente, distinguida del procedimiento general');
+  ok(/semanas 1–3 \(3 sem\)/.test(T), 'y cada fase con las semanas que decidió el motor');
+  ok(/El componente neural domina: primero desensibilizar/.test(T),
+    'y por qué la IA eligió esos ejercicios para esa fase');
+  ok(/Criterios del protocolo: Mejoría del dolor en elevación/.test(T),
+    'con las frases del protocolo conservadas abajo, como respaldo legible de los criterios medibles');
 }
 {
-  ok(/no está en la biblioteca/.test(p),
-    'EL CONTROL QUE EVITA EL PAPELÓN: un id inventado se IMPRIME como advertencia en lugar de salir como una línea en blanco que nadie entiende');
+  ok(/no está en la biblioteca/.test(T),
+    'EL CONTROL QUE EVITA EL PAPELÓN: un id que no existe se IMPRIME como advertencia en lugar de salir como una línea en blanco que nadie entiende');
 }
 
 console.log('\n3. LOS CRITERIOS: umbral y estado, no enunciados');
@@ -117,12 +137,12 @@ console.log('\n3. LOS CRITERIOS: umbral y estado, no enunciados');
     'cada criterio sale con su umbral concreto, que es lo que lo vuelve exigible');
   ok(/&gt;= 150/.test(p),
     'y el ">=" va escapado en el HTML: sin eso el navegador se come el operador y el criterio sale sin su umbral');
-  ok(/95°/.test(p), 'y con el valor medido hoy al lado');
+  ok(/95°/.test(T), 'y con el valor medido hoy al lado');
   ok(/#16A34A|#CC0000/.test(html), 'con color según cumple o no');
-  ok(/techo funcional para su trabajo/.test(p),
+  ok(/techo funcional para su trabajo/.test(T),
     'y por qué ese criterio en este caso: el fundamento clínico queda en el papel');
-  ok(/Movilidad \(ROM\)|Síntomas neurales/.test(p), 'con el eje al que pertenece cada uno');
-  ok(/Para salir de esta fase/.test(p), 'y cada fase imprime sus propios criterios de salida');
+  ok(/Movilidad \(ROM\)|Síntomas neurales/.test(T), 'con el eje al que pertenece cada uno');
+  ok(/Para salir de esta fase/.test(T), 'y cada fase imprime sus propios criterios de salida');
 }
 
 console.log('\n4. EL RAZONAMIENTO CLÍNICO ENTERO');
@@ -148,20 +168,19 @@ console.log('\n5. LO QUE HACE QUE EL PROGRAMA SE PUEDA EJECUTAR');
   ok(/0–2\/10/.test(p) && /≥5\/10/.test(p), 'con sus tres rangos');
   ok(/no se para todo: se ajusta la dosis|No se aplica la regla de "si duele, parar todo"/.test(p),
     'y la regla de fondo: el objetivo es recuperar capacidad de carga, no que no duela nada');
-  ok(/Vigilar: irradiación por debajo del codo/.test(T), 'qué vigilar en cada sesión');
   ok(/Bajar a 4 horas diarias de costura/.test(p),
     'la dosis fuera de sesión: si se rehabilita 1 hora y después hay 8 de la misma carga, la exposición total sigue siendo demasiada');
   ok(/Molestia 3-4\/10 durante el ejercicio es aceptable y no es daño/.test(T),
     'y qué explicarle al paciente, en lenguaje de paciente');
-  ok(/Progresión de carga del programa/.test(p) && /Simulación laboral/.test(p),
-    'la progresión completa, de movilidad a simulación laboral');
+  ok(/Hombro · Tendinopatía calcificada supraespinoso/.test(T),
+    'cada región sale con su nombre real y el tejido evaluado');
 }
 {
   ok(/Falta medir/.test(p) && /Dinamometría de prensión bilateral/.test(p),
     'qué falta medir, con qué hipótesis sostiene');
   ok(/Ejercicios que faltan en la biblioteca/.test(p) && /Slider del nervio mediano/.test(p),
     'y qué ejercicio le faltó a la biblioteca, en lugar de haberlo inventado dentro del plan');
-  ok(/Por qué este programa/.test(p) && /se prioriza la desensibilización/i.test(p), 'y por qué este programa y no otro');
+  ok(/Por qué este programa/.test(T) && /se prioriza la desensibilización/i.test(T), 'y por qué este programa y no otro');
 }
 
 console.log('\n6. Forma del documento');

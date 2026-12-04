@@ -17,8 +17,9 @@
 //    lo que permite proponer una batería de confirmación
 //  · que el plan se valide contra la biblioteca: un id inventado es un fisio
 //    mirando una línea vacía con un paciente adelante
-import { promptAnalisisClinico, promptPlanRehab, tablaPruebas, tablaBiblioteca,
-         contarBiblioteca, validarPlanContraBiblioteca, FASES_CLINICAS } from '../src/fisioRazonamiento.js';
+import { promptAnalisisClinico, promptEnriquecerPlan, fusionarPlanConIA, tablaPruebas,
+         tablaBiblioteca, contarBiblioteca, validarPlanContraBiblioteca,
+         FASES_CLINICAS } from '../src/fisioRazonamiento.js';
 import { REHAB_DB } from '../src/rehabDB.js';
 
 let fallos = 0;
@@ -134,53 +135,127 @@ console.log('\n3. EL PROMPT DE ANÁLISIS — pide razonamiento, no una lista de 
   ok(/Entre 2 y 6 criterios/.test(p), 'y acota la cantidad de criterios');
 }
 
-console.log('\n4. EL PROMPT DE PLAN — sobre el análisis YA validado');
+console.log('\n4. EL PASO 2 — ENRIQUECE EL PLAN DEL MOTOR, NO LO REHACE');
+// EL ERROR QUE ESTO CORRIGE (04/12/2026)
+// La primera versión le pedía a la IA el plan entero —fases, semanas,
+// sesiones— y lo guardaba en una columna que la pantalla de planes NO LEE.
+// En una semana: cero programas guardados y cero errores. No falló: nunca
+// llegó a correr, y si hubiera corrido el resultado habría sido invisible.
+const PLAN_MOTOR = {
+  nombre: 'Plan clínico medio plazo · 10 semanas', semanas: 10, sesiones_presupuestadas: 16,
+  fases_detalle: [{
+    region: 'hombro', tejido: 'Tendinopatía calcificada supraespinoso', eva: 7, romPct: 53,
+    objetivo: 'volver a cocinar y coser sin dolor',
+    fases: [
+      { fase: 'proteccion', label: 'Protección', semanaDesde: 1, semanaHasta: 3, semanas: 3,
+        objetivo: 'Bajar irritabilidad', ejercicios: [{ nombre: 'Pendulares' }],
+        criterios: ['Mejoría del dolor en elevación', 'Tolerancia a isométricos'] },
+      { fase: 'carga_progresiva', label: 'Carga progresiva', semanaDesde: 4, semanaHasta: 7, semanas: 4,
+        objetivo: 'Recuperar capacidad', ejercicios: [], criterios: ['Progresa la fuerza'] },
+    ],
+  }],
+};
 {
-  const analisis = {
-    lectura_global: 'Dolor regional amplio de miembro superior derecho',
-    hipotesis: [{ n: 1, probabilidad: 'alta', titulo: 'Tendinopatía calcificada supraespinoso', fundamento: 'Jobe + con debilidad' }],
-    fase0: { necesaria: true, sesiones: 2, por_que: 'ULTT positivo con hipótesis compitiendo' },
-    no_dejar_pasar: [{ que: 'Origen cardiovascular', derivar_si: 'dolor con esfuerzo + disnea' }],
-    criterios_propuestos: [{ eje: 'rom', que: 'Abducción activa', metrica: 'rom_grados', operador: '>=', umbral: 150, porque: 'techo funcional' }],
-  };
-  const p = promptPlanRehab({
-    analisis, resumenDeterminista: 'DN4 5/7', regiones: ['hombro', 'cervical'],
-    sesionesDisponibles: 20, frecuencia: 2,
-    ocupacion: 'cocina y costura', deporte: 'ninguno', objetivoPaciente: 'volver a trabajar sin dolor',
+  const p = promptEnriquecerPlan({
+    plan: PLAN_MOTOR,
+    analisis: { lectura_global: 'Dolor regional amplio', hipotesis: [{ n: 1, probabilidad: 'alta', titulo: 'Tendinopatía calcificada', fundamento: 'Jobe +' }],
+                no_dejar_pasar: [{ que: 'Origen cardiovascular' }] },
+    resumenDeterminista: 'DN4 5/7', regiones: ['hombro'],
+    ocupacion: 'cocina y costura', objetivoPaciente: 'volver a trabajar',
   });
-  ok(/VALIDADO POR EL FISIOTERAPEUTA/.test(p) && /ES LA BASE, NO LO DISCUTAS/.test(p),
-    'el paso 2 toma el análisis como base y no lo rediscute: por eso el flujo es de dos pasos');
-  ok(/FASE 0 DE CONFIRMACIÓN: 2 sesión/.test(p),
-    'si el análisis pidió Fase 0, la arrastra al plan con su cantidad de sesiones');
-  ok(/Origen cardiovascular — derivar si/.test(p),
-    'y arrastra lo que no se puede dejar pasar: no se pierde entre los dos pasos');
-  ok(/rom_grados >= 150/.test(p), 'y los criterios ya definidos, para repartirlos entre las fases');
-  ok(/SESIONES CONTRATADAS: 20/.test(p) && /no puede pedir más que eso/.test(p),
-    'respeta las sesiones que el paciente contrató: un plan de 30 sesiones sobre 20 contratadas no se puede ejecutar');
-  ok(/Ocupación: cocina y costura/.test(p),
-    'la ocupación llega al plan — es el dato que el prompt viejo tiraba y el que decide la última fase');
-  ok(/Si la ocupación es parte del problema, también es parte del objetivo/.test(plano(p)),
-    'con la regla de que si el trabajo es parte del problema también es parte del objetivo');
-  ok(/rc_a01|rh_a01|\| /.test(p) && p.length > 8000,
-    `y la biblioteca entera viaja en el prompt (${Math.round(p.length/1000)} KB)`);
-  ok(/NO lo inventes dentro del plan/.test(plano(p)) && /"faltan_en_biblioteca"/.test(p),
-    'si falta un ejercicio lo reporta aparte en lugar de inventarlo dentro del plan');
-  ok(/"criterios_para_salir"/.test(p), 'cada fase sale con sus propios criterios de salida');
-  ok(/"vigilar"/.test(p), 'y cada sesión con qué signo obliga a bajar la carga');
-  ok(/"dosis_fuera_de_sesion"/.test(p),
-    'y pide la dosis fuera de sesión: si se rehabilita 60 minutos y después hay 8 horas de la misma carga, la exposición total sigue siendo demasiada');
-  ok(/mejor una fase bien detallada que cuatro a medias/.test(plano(p)),
-    'y prefiere una fase bien detallada a cuatro a medias, en lugar de cortarse por el límite de tokens');
+  const T = plano(p);
+  ok(/Tu trabajo NO es rehacerlo/.test(T),
+    'EL CONTROL DE FONDO: el paso 2 NO rehace el plan. El motor ya decidió horizonte, fases y semanas según el tejido, y eso son plazos de curación, no opiniones');
+  ok(/NO CAMBIES SEMANAS, FASES NI CANTIDADES/.test(T), 'y se lo dice sin ambigüedad');
+  ok(/elegir qué ejercicios de la biblioteca van en cada fase/.test(T) && /criterios MEDIBLES con umbral/.test(T),
+    'le pide exactamente dos cosas: elegir ejercicios de la biblioteca y volver medibles los criterios');
+  ok(/fase "proteccion" \(Protección\) — semanas 1 a 3/.test(T),
+    'y recibe las fases que el motor ya armó, con sus semanas');
+  ok(/criterios de salida actuales, como frases: Mejoría del dolor en elevación/.test(T),
+    'incluidos los criterios como frases que hay que convertir: es el reclamo de Manu, "no los contempla la programación"');
+  ok(/ejercicios que puso el motor desde el catálogo: Pendulares/.test(T),
+    'y lo que el motor ya eligió, para que la IA mejore en lugar de empezar de cero');
+  ok(/tejido: Tendinopatía calcificada supraespinoso/.test(T) && /EVA 7\/10/.test(T) && /ROM 53%/.test(T),
+    'con el tejido, el EVA y el ROM de cada región');
+  ok(/Ocupación: cocina y costura/.test(T) && /también es parte del objetivo/.test(T),
+    'la ocupación llega y manda en la fase de retorno a la función');
+  ok(/ANÁLISIS CLÍNICO YA VALIDADO/.test(T) && /\[alta\] Tendinopatía calcificada/.test(T),
+    'y el análisis validado viaja, para que las elecciones lo respeten');
+  ok(/NO lo inventes/.test(T) && /"faltan_en_biblioteca"/.test(T), 'la regla de la biblioteca sigue firme');
+  ok(/UNA FASE DE PROTECCIÓN NO ES UNA FASE DE CARGA CON MENOS PESO/.test(T),
+    'y queda escrito qué distingue una fase de otra, que es lo que hacía que las sesiones salieran todas iguales');
+  ok(p.length > 6000, `la biblioteca entera viaja (${Math.round(p.length/1000)} KB)`);
 }
 {
-  const sinFase0 = promptPlanRehab({
-    analisis: { lectura_global: 'x', hipotesis: [], fase0: null, criterios_propuestos: [] },
-    regiones: ['hombro'],
-  });
-  ok(/Sin fase de confirmación/.test(sinFase0) && /arrancá por protección/.test(sinFase0),
-    'sin Fase 0 arranca directo por protección');
-  ok(!/SESIONES CONTRATADAS/.test(sinFase0),
-    'y si no hay sesiones contratadas registradas no inventa un límite');
+  const sinAnalisis = promptEnriquecerPlan({ plan: PLAN_MOTOR, regiones: ['hombro'] });
+  ok(!/ANÁLISIS CLÍNICO YA VALIDADO/.test(plano(sinAnalisis)),
+    'sin análisis previo no finge tener uno: se puede enriquecer un plan sin razonar antes');
+  ok(/Tu trabajo NO es rehacerlo/.test(plano(sinAnalisis)), 'y la regla de fondo sigue');
+}
+
+console.log('\n4b. LA FUSIÓN — el resultado cae DENTRO del plan, no al lado');
+{
+  const salida = {
+    por_region: [{ region: 'hombro', fases: [
+      { fase: 'proteccion',
+        ejercicios: [{ id: 'rh_a01', param: '3×30s', nota: 'sin pasar los 90°' }, { id: 'inventado_99', param: '3×10' }],
+        criterios: [{ eje: 'rom', que: 'Abducción activa', metrica: 'rom_grados', ref: 'Abducción', operador: '>=', umbral: 120, porque: 'piso para cargar' }],
+        porque_estos_ejercicios: 'Bajar irritabilidad sin descondicionar' },
+    ]}],
+    faltan_en_biblioteca: [{ nombre: 'Slider del mediano', para_que: 'neurodinamia', region: 'hombro', fase: 'proteccion' }],
+    educacion_paciente: ['Molestia 3-4/10 es aceptable'],
+    dosis_fuera_de_sesion: 'Bajar a 4 horas de costura',
+    razonamiento: 'Se prioriza desensibilizar antes de cargar',
+  };
+  const r = fusionarPlanConIA(PLAN_MOTOR, salida, ['hombro']);
+  const prot = r.plan.fases_detalle[0].fases[0];
+
+  ok(r.plan.fases_detalle[0].fases.length === 2 && r.plan.semanas === 10,
+    'EL CONTROL CLAVE: las fases y las semanas del motor quedan INTACTAS. La IA no toca los plazos de curación');
+  ok(prot.semanaDesde === 1 && prot.semanaHasta === 3, 'y cada fase conserva sus semanas');
+  ok(prot.ejercicios.length === 1 && prot.ejercicios[0].id === 'rh_a01',
+    'el ejercicio válido entra y el inventado se descarta');
+  ok(prot.ejercicios[0].nombre && !/^rh_a01$/.test(prot.ejercicios[0].nombre),
+    `y entra con su NOMBRE de la biblioteca ("${prot.ejercicios[0].nombre}"), no con el id: un fisio no lee "rh_a01"`);
+  ok(prot.ejercicios[0].notas === 'sin pasar los 90°', 'con la nota para este paciente');
+  ok(r.fantasmas.length === 1 && r.fantasmas[0].id === 'inventado_99',
+    'el fantasma se reporta con su región y su fase');
+  ok(prot.criterios[0].umbral === 120 && prot.criterios[0].metrica === 'rom_grados',
+    'los criterios medibles reemplazan a las frases');
+  ok(Array.isArray(prot.criterios_texto) && /Mejoría del dolor en elevación/.test(prot.criterios_texto.join()),
+    'y las frases del motor se GUARDAN aparte: son el respaldo legible y es lo que la pantalla venía mostrando');
+  ok(r.plan.dosis_fuera_de_sesion === 'Bajar a 4 horas de costura', 'la dosis fuera de sesión queda en el plan');
+  ok(/Se prioriza desensibilizar/.test(r.plan.notas), 'y el razonamiento queda en las notas del plan');
+  ok(r.cambios === 1, `cuenta cuántas fases cambió realmente (${r.cambios})`);
+}
+{
+  // Una fase a la que la IA no llegó NO puede quedar vacía: una fase sin
+  // ejercicios no se puede dar en sala.
+  const salida = { por_region: [{ region: 'hombro', fases: [
+    { fase: 'carga_progresiva', ejercicios: [{ id: 'no_existe_1' }, { id: 'no_existe_2' }], criterios: [] }]}]};
+  const r = fusionarPlanConIA(PLAN_MOTOR, salida, ['hombro']);
+  const carga = r.plan.fases_detalle[0].fases[1];
+  ok(carga.ejercicios.length === 0 && r.cambios === 0,
+    'si NINGÚN ejercicio de la IA era válido, no se pisa la fase: queda lo del motor');
+  ok(/ningún ejercicio de la IA era válido/.test(r.avisos.join()), 'y se avisa cuál fase quedó sin tocar');
+  const prot = r.plan.fases_detalle[0].fases[0];
+  ok(prot.ejercicios[0].nombre === 'Pendulares',
+    'y la fase que la IA ni mencionó conserva lo del motor tal cual');
+  ok(/Sin propuesta para hombro en fase proteccion/.test(r.avisos.join()),
+    'avisando que no hubo propuesta para esa fase');
+}
+{
+  const r = fusionarPlanConIA(PLAN_MOTOR, null, ['hombro']);
+  ok(r.plan === PLAN_MOTOR && /queda como lo armó el motor/.test(r.avisos.join()),
+    'sin salida de la IA el plan queda como estaba, no se rompe');
+  const sinPlan = fusionarPlanConIA(null, { por_region: [] });
+  ok(sinPlan.plan === null, 'y sin plan no revienta');
+}
+{
+  const salida = { por_region: [{ region: 'rodilla', fases: [] }] };
+  const r = fusionarPlanConIA(PLAN_MOTOR, salida, ['hombro']);
+  ok(/La IA no devolvió nada para hombro/.test(r.avisos.join()),
+    'si la IA responde sobre otra región, se avisa y la región real queda con lo del motor');
 }
 
 console.log('\n5. LA VALIDACIÓN CONTRA LA BIBLIOTECA — ningún ejercicio fantasma');

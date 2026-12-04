@@ -254,109 +254,219 @@ puede exigir y el sistema lo marca como pendiente para siempre.`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// PASO 2 — EL PLAN, SOBRE EL ANÁLISIS YA VALIDADO
+// PASO 2 — ENRIQUECER EL PLAN QUE YA ARMÓ EL MOTOR
 // ═══════════════════════════════════════════════════════════════════════════
-export function promptPlanRehab({
-  analisis, resumenDeterminista = '', regiones = [],
-  sesionesDisponibles = null, frecuencia = 2, ctxReglasTexto = '',
-  ocupacion = '', deporte = '', objetivoPaciente = '',
+// LO QUE ESTABA MAL EN MI PRIMERA VERSIÓN (corregido el 04/12/2026)
+// La primera versión le pedía a la IA que inventara el plan entero: fases,
+// semanas, cantidad de sesiones. Eso era construir al lado del motor que ya
+// existe, no encima de él. Y además lo guardaba en `propuesta_ia`, una
+// columna que la pantalla de planes NO LEE, así que el programa quedaba
+// invisible: Manu lo reportó como "no había quedado funcionando bien" y tenía
+// razón — en una semana se guardaron cero programas y no hubo un solo error.
+//
+// LO QUE HACE AHORA
+// El motor determinista decide lo que sabe decidir con fundamento biológico:
+// el horizonte según el tejido, el reparto de fases, el techo de EVA de cada
+// fase, la dosis por tercio y el tope de sesiones contratadas. Eso no se
+// toca: son plazos de curación, no opiniones.
+//
+// La IA aporta lo que el motor no puede: elegir QUÉ ejercicios de la
+// biblioteca van en cada fase de cada región para ESTE caso, y convertir los
+// criterios de salida —que hoy son frases sueltas— en criterios medibles con
+// umbral. El resultado se funde dentro de `fases_detalle`, que es lo que la
+// pantalla de planes ya dibuja y deja editar.
+export function promptEnriquecerPlan({
+  plan, analisis = null, resumenDeterminista = '', regiones = [],
+  ctxReglasTexto = '', ocupacion = '', deporte = '', objetivoPaciente = '',
 }) {
   const a = analisis || {};
+  const detalle = (plan?.fases_detalle || []).map(d => {
+    const fases = (d.fases || []).map(f =>
+      `    · fase "${f.fase}" (${f.label}) — semanas ${f.semanaDesde} a ${f.semanaHasta} (${f.semanas} sem)\n` +
+      `      objetivo: ${f.objetivo || '—'}\n` +
+      `      ejercicios que puso el motor desde el catálogo: ${(f.ejercicios || []).map(e => e.nombre).join(', ') || '(ninguno)'}\n` +
+      `      criterios de salida actuales, como frases: ${(f.criterios || []).join(' | ') || '(ninguno)'}`
+    ).join('\n');
+    return `  REGIÓN "${d.region}"${d.tejido ? ` · tejido: ${d.tejido}` : ''}` +
+           `${d.eva != null ? ` · EVA ${d.eva}/10` : ''}${d.romPct != null ? ` · ROM ${d.romPct}%` : ''}\n` +
+           `  objetivo declarado: ${d.objetivo || '—'}\n${fases}`;
+  }).join('\n\n');
+
   const hip = (a.hipotesis || []).map(h =>
     `${h.n}. [${h.probabilidad}] ${h.titulo} — ${h.fundamento}`).join('\n');
-  const crit = (a.criterios_propuestos || []).map(c =>
-    `· [${c.eje}] ${c.que}: ${c.metrica} ${c.operador} ${c.umbral}${c.lado ? ` (${c.lado})` : ''} — ${c.porque}`).join('\n');
 
-  return `El análisis clínico de este caso ya está hecho y VALIDADO POR EL FISIOTERAPEUTA. Tu trabajo ahora es convertirlo en un programa de rehabilitación por fases, con sus sesiones.
+  return `El plan de rehabilitación de este paciente YA ESTÁ ARMADO por el motor clínico: el horizonte, las semanas, el reparto de fases y el presupuesto de sesiones ya están decididos según el tejido evaluado. Tu trabajo NO es rehacerlo.
+
+Tu trabajo es DOS cosas, y solo esas dos:
+  A) elegir qué ejercicios de la biblioteca van en cada fase de cada región, para ESTE caso
+  B) convertir los criterios de salida de cada fase, que hoy son frases sueltas, en criterios MEDIBLES con umbral
 
 ${'='.repeat(70)}
-ANÁLISIS VALIDADO — ES LA BASE, NO LO DISCUTAS
+EL PLAN QUE YA EXISTE — NO CAMBIES SEMANAS, FASES NI CANTIDADES
 ${'='.repeat(70)}
-LECTURA GLOBAL: ${a.lectura_global || '—'}
+${plan?.nombre || ''} · ${plan?.semanas || '?'} semanas · ${plan?.sesiones_presupuestadas || '?'} sesiones presupuestadas
 
-HIPÓTESIS DE TRABAJO:
-${hip || '—'}
-
-${a.fase0?.necesaria ? `FASE 0 DE CONFIRMACIÓN: ${a.fase0.sesiones} sesión(es) — ${a.fase0.por_que}\nIncluila como primera fase del programa.\n` : 'Sin fase de confirmación: el caso está claro, arrancá por protección.\n'}
-${(a.no_dejar_pasar || []).length ? `NO DEJAR PASAR:\n${a.no_dejar_pasar.map(x => `· ${x.que} — derivar si: ${x.derivar_si}`).join('\n')}\n` : ''}
-CRITERIOS DE AVANCE YA DEFINIDOS (repartilos entre las fases donde corresponda):
-${crit || '—'}
+${detalle || '(sin detalle de fases)'}
 ${'='.repeat(70)}
 
+${a.lectura_global ? `ANÁLISIS CLÍNICO YA VALIDADO POR EL FISIOTERAPEUTA
+LECTURA GLOBAL: ${a.lectura_global}
+${hip ? `HIPÓTESIS:\n${hip}` : ''}
+${(a.no_dejar_pasar || []).length ? `NO DEJAR PASAR: ${a.no_dejar_pasar.map(x => x.que).join(' · ')}` : ''}
+${'='.repeat(70)}
+` : ''}
 HECHOS DEL PACIENTE
 ${resumenDeterminista}
 
-CONTEXTO QUE TIENE QUE APARECER EN LA ÚLTIMA FASE
+CONTEXTO PARA LA ÚLTIMA FASE
 Ocupación: ${ocupacion || 'no registrada'}
 Deporte / actividad: ${deporte || 'no registrado'}
 Objetivo del paciente: ${objetivoPaciente || 'no registrado'}
-${sesionesDisponibles ? `\nSESIONES CONTRATADAS: ${sesionesDisponibles}. El programa completo no puede pedir más que eso.` : ''}
-Frecuencia prevista: ${frecuencia} sesiones por semana.
+Si la ocupación es parte del problema, también es parte del objetivo: la fase de retorno a la función tiene que entrenar esas demandas y no ejercicio terapéutico genérico.
 
 ${'='.repeat(70)}
-BIBLIOTECA DE EJERCICIOS DE REHABILITACIÓN — PRESCRIBÍ SOLO DE ACÁ
+BIBLIOTECA DE EJERCICIOS DE REHABILITACIÓN — ELEGÍ SOLO DE ACÁ
 ${'='.repeat(70)}
 ${tablaBiblioteca(regiones)}
 ${'='.repeat(70)}
 
 REGLA DE LA BIBLIOTECA (no negociable)
-Cada ejercicio que prescribas tiene que tener el "id" exacto de la lista de
-arriba. Si el protocolo necesita algo que NO está en la biblioteca, NO lo
-inventes dentro del plan: ponelo en "faltan_en_biblioteca" con el nombre y por
-qué lo necesitás, para que el clínico lo agregue. Un plan con ejercicios
-inventados no se puede ejecutar en sala.
+Cada ejercicio que elijas tiene que llevar el "id" exacto de la lista. Si el
+protocolo necesita algo que NO está, NO lo inventes: ponelo en
+"faltan_en_biblioteca". Un plan con ejercicios inventados no se puede ejecutar
+en sala, porque el fisio abre la ficha y no hay nada.
 ${ctxReglasTexto}${REGLAS_COMUNES}
-
-FASES CLÍNICAS DISPONIBLES
-${FASES_CLINICAS.map(f => `"${f.k}" (${f.label}) — ${f.objetivo} — usa ejercicios del bloque [${f.prot}]`).join('\n')}
-La última fase tiene que ser de RETORNO A LA FUNCIÓN y tiene que entrenar las
-demandas reales de la persona: su trabajo y su deporte, no ejercicio
-terapéutico genérico. Si la ocupación es parte del problema, también es parte
-del objetivo.
 
 Respondé ÚNICAMENTE con este JSON:
 {
-  "titulo": "nombre del programa",
-  "objetivo_global": "qué tiene que poder hacer esta persona al terminar, en términos de su vida y no de su dolor",
-  "semanas_total": número,
-  "sesiones_total": número,
-  "progresion": ["los escalones de carga del programa, de principio a fin, en orden"],
-  "fases": [
+  "por_region": [
     {
-      "k": "fase0" | "proteccion" | "carga_progresiva" | "retorno_funcion",
-      "label": "nombre de la fase",
-      "semanas": "1-3",
-      "sesiones": número,
-      "frecuencia": "2/semana",
-      "objetivo": "qué busca esta fase",
-      "criterios_para_salir": [ { "eje": "...", "que": "...", "metrica": "...", "ref": "...", "region": "...", "lado": null, "operador": ">=", "umbral": número, "porque": "...", "obligatorio": true } ],
-      "sesiones_detalle": [
+      "region": "la clave de región, igual a la de arriba",
+      "fases": [
         {
-          "n": 1,
-          "titulo": "qué se trabaja en esta sesión",
-          "bloques": [
+          "fase": "proteccion" | "carga_progresiva" | "retorno_funcion",
+          "ejercicios": [
+            { "id": "el id EXACTO de la biblioteca", "param": "series×reps · descanso · RPE o hold", "nota": "el ajuste para ESTE paciente, o vacío" }
+          ],
+          "criterios": [
             {
-              "tipo": "movilidad" | "activacion" | "fuerza" | "neurodinamia" | "funcional" | "educacion",
-              "ejercicios": [
-                { "id": "el id EXACTO de la biblioteca", "param": "series×reps · descanso · RPE o hold", "nota": "el ajuste para ESTE paciente, o vacío" }
-              ]
+              "eje": "dolor" | "neural" | "rom" | "fuerza" | "funcion" | "carga" | "clinico",
+              "que": "qué se mide, en palabras, como se lee en el informe del paciente",
+              "metrica": "una de las de abajo",
+              "ref": "según lo que pida la métrica",
+              "lado": "derecho" | "izquierdo" | "bilateral" | null,
+              "operador": ">=" | "<=" | "==" | "negativo",
+              "umbral": número,
+              "porque": "por qué ESTE criterio en ESTE caso, 1 línea",
+              "obligatorio": true
             }
           ],
-          "vigilar": "qué signo obliga a bajar la carga en esta sesión"
+          "porque_estos_ejercicios": "1-2 líneas: qué buscás en esta fase de esta región"
         }
       ]
     }
   ],
-  "faltan_en_biblioteca": [ { "nombre": "...", "para_que": "...", "fase": "..." } ],
+  "faltan_en_biblioteca": [ { "nombre": "...", "para_que": "...", "region": "...", "fase": "..." } ],
   "educacion_paciente": ["qué tiene que entender el paciente, en lenguaje de paciente"],
-  "dosis_fuera_de_sesion": "qué hace en casa o en el trabajo entre sesiones, y qué exposición tiene que bajar",
-  "razonamiento": "por qué este programa y no otro, 3-4 líneas apoyadas en el análisis"
+  "dosis_fuera_de_sesion": "qué hace entre sesiones, y qué exposición tiene que bajar",
+  "razonamiento": "por qué estas elecciones y no otras, 3-4 líneas apoyadas en el análisis"
 }
 
-Si no hace falta detallar las sesiones de todas las fases, detallá las de la
-primera fase completa y en las siguientes poné una sesión tipo por fase: el
-clínico va a reprogramar según la respuesta real. Es mejor una fase bien
-detallada que cuatro a medias.`;
+MÉTRICAS QUE EL SISTEMA EVALÚA SOLO (preferí estas: son las exigibles)
+  ${Object.entries(METRICAS).filter(([, m]) => m.auto)
+     .map(([k, m]) => `"${k}": ${m.label} — necesita ${m.pide}`).join('\n  ')}
+
+MÉTRICAS QUE CONFIRMA EL CLÍNICO A MANO (solo cuando no hay forma de medirlo)
+  ${Object.entries(METRICAS).filter(([, m]) => !m.auto)
+     .map(([k, m]) => `"${k}": ${m.label}`).join('\n  ')}
+
+DIRECCIÓN DE LAS ESCALAS — con el operador invertido el criterio pide lo
+contrario de lo que buscás:
+  ${Object.entries(DIRECCION_ESCALA).map(([k, v]) => `${k}: ${v}`).join(' · ')}
+
+Entre 2 y 4 criterios por fase, y entre 4 y 8 ejercicios por fase. Cada
+criterio con umbral real: uno sin umbral no se puede exigir y el sistema lo
+marca pendiente para siempre.
+
+UNA FASE DE PROTECCIÓN NO ES UNA FASE DE CARGA CON MENOS PESO. En protección
+se baja la irritabilidad sin descondicionar: isométricos, movilidad, control.
+En carga progresiva se recupera capacidad del tejido. En retorno a la función
+se entrena la demanda real de la persona. Elegí en consecuencia.`;
+}
+
+// ─── Fundir la salida de la IA dentro del plan del motor ───────────────────
+// EL ERROR QUE ESTO EVITA (04/12/2026)
+// Mi primera versión guardaba el programa en `propuesta_ia`, una columna que
+// la pantalla de planes no lee. El programa quedaba guardado e invisible: el
+// peor resultado posible, porque parece que funcionó.
+// Esto escribe adentro de `fases_detalle`, que es lo que esa pantalla ya
+// dibuja y deja editar, y respeta la forma que el motor ya usa para que la
+// grilla, el puente con el gimnasio y el PDF sigan andando sin cambios.
+export function fusionarPlanConIA(plan, salida, regiones = []) {
+  if (!plan || !salida) return { plan, cambios: 0, fantasmas: [], avisos: ['Sin salida de la IA: el plan queda como lo armó el motor'] };
+
+  const validos = new Set();
+  (regiones.length ? regiones : Object.keys(REHAB_DB)).forEach(rk =>
+    Object.values(REHAB_DB[rk] || {}).forEach(arr => (arr || []).forEach(e => validos.add(e.id))));
+
+  const fantasmas = [];
+  const avisos = [];
+  let cambios = 0;
+
+  const porRegion = new Map((salida.por_region || []).map(r => [r.region, r]));
+  const fases_detalle = (plan.fases_detalle || []).map(d => {
+    const ia = porRegion.get(d.region);
+    if (!ia) { avisos.push(`La IA no devolvió nada para ${d.region}: esa región queda con lo del motor`); return d; }
+    const porFase = new Map((ia.fases || []).map(f => [f.fase, f]));
+    return {
+      ...d,
+      fases: (d.fases || []).map(f => {
+        const fia = porFase.get(f.fase);
+        if (!fia) { avisos.push(`Sin propuesta para ${d.region} en fase ${f.fase}`); return f; }
+
+        // Los ejercicios: solo los que existen de verdad.
+        const ejercicios = (fia.ejercicios || []).map(e => {
+          if (!validos.has(e.id)) { fantasmas.push({ id: e.id, region: d.region, fase: f.fase }); return null; }
+          const cat = ejercicioDeBiblioteca(e.id);
+          return {
+            id: e.id, nombre: cat?.nombre || e.id, origen: 'ia',
+            fase: f.fase, region: d.region,
+            param: e.param || cat?.param || '',
+            notas: e.nota || '',
+          };
+        }).filter(Boolean);
+
+        // Si no sobrevivió ninguno, se deja lo del motor antes que una fase
+        // vacía: una fase sin ejercicios no se puede dar en sala.
+        if (!ejercicios.length) {
+          avisos.push(`${d.region} / ${f.fase}: ningún ejercicio de la IA era válido, queda lo del catálogo`);
+          return { ...f, criterios_ia: fia.criterios || [], porque: fia.porque_estos_ejercicios || '' };
+        }
+        cambios++;
+        return {
+          ...f,
+          ejercicios,
+          // Las frases del motor se conservan en `criterios_texto`: son el
+          // respaldo legible si alguien borra los criterios medibles, y es lo
+          // que la pantalla venía mostrando.
+          criterios_texto: f.criterios || [],
+          criterios: fia.criterios || [],
+          porque: fia.porque_estos_ejercicios || '',
+        };
+      }),
+    };
+  });
+
+  return {
+    plan: {
+      ...plan, fases_detalle,
+      educacion_paciente: salida.educacion_paciente || [],
+      dosis_fuera_de_sesion: salida.dosis_fuera_de_sesion || '',
+      faltan_en_biblioteca: salida.faltan_en_biblioteca || [],
+      notas: [plan.notas, salida.razonamiento].filter(Boolean).join('\n\n'),
+    },
+    cambios, fantasmas, avisos,
+  };
 }
 
 // ─── Control de lo que devuelve la IA en el paso 2 ─────────────────────────

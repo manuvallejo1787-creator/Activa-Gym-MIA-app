@@ -8,7 +8,7 @@ import DateInput from "./DateInput.jsx";
 import { useFisioPacientes, useSesionesClinicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId } from "./db.js";
 import PlanClinico from "./PlanClinico.jsx";
 import { FASE_A_PROT, prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
-import { AIRazonadorClinico, AIAnalisisEvaluacion } from "./AIActiva.jsx";
+import { AIAnalisisEvaluacion } from "./AIActiva.jsx";
 import { IRRADIACION, IRRADIACION_LABEL, semaforoDeCarga } from "./fisioCriterios.js";
 // Las medidas y el serializador de la evaluación se mudaron a su propio archivo
 // para que la capa de IA pueda importarlos: encerrados acá adentro, el
@@ -204,7 +204,7 @@ const fs={
 // ══════════════════════════════════════════════════════════════════════════
 
 // ── SesionClienteComp — external component (hooks: useState + useSesionesClinicas) ──
-function SesionClienteComp({ paciente, reglas=[], planesClinicos=[], guardarPlanClinico, brand={} }) {
+function SesionClienteComp({ paciente, reglas=[], planesClinicos=[] }) {
   const { sesiones, saveSesion, deleteSesion } = useSesionesClinicas(paciente?.id || null);
   // Prescripción del plan clínico para la fecha de la sesión: en qué semana
   // estamos, qué fase corresponde a cada región y qué ejercicios van hoy.
@@ -329,43 +329,6 @@ function SesionClienteComp({ paciente, reglas=[], planesClinicos=[], guardarPlan
     setF(f => ({...f, ejercicios_lista:[...f.ejercicios_lista,{id:'add_'+Date.now(),nombre:nombre.trim(),activo:true,editado:true,tipo:tipoItemRehab(nombre),series:'3',reps:'10-12',tiempo:'',carga:'',notas:''}]}));
     setExEditando('');
   };
-  // ─── Guardar el programa de rehabilitación ───────────────────────────────
-  // Antes esto era `applyAIProtocolo`, que metía los ejercicios de la IA en el
-  // formulario de UNA SESIÓN y los criterios como frases de texto. Un programa
-  // por fases no es una sesión: va al plan clínico del paciente, con su
-  // análisis validado al lado.
-  // El análisis y el programa se guardan en `propuesta_ia`, que era una
-  // columna que nadie escribía — así que esto no necesitó migración.
-  const aplicarProgramaRehab = async ({analisis, criterios, programa, chequeo}) => {
-    if (!paciente?.id) { alert('No hay paciente seleccionado.'); return; }
-    if (!guardarPlanClinico) { alert('No se puede guardar desde esta pantalla.'); return; }
-    if (chequeo && !chequeo.ok) { alert('El programa tiene ejercicios que no existen en la biblioteca. Regeneralo antes de guardar.'); return; }
-    const regs = (ultimaEval?.regiones?.length?ultimaEval.regiones:[regionActual]).filter(Boolean);
-    try {
-      await guardarPlanClinico({
-        id: 'plc_' + Date.now().toString(36),
-        nombre: programa.titulo || 'Programa de rehabilitación',
-        fecha_inicio: new Date().toISOString().split('T')[0],
-        semanas: programa.semanas_total || null,
-        sesiones_presupuestadas: programa.sesiones_total || null,
-        regiones: regs,
-        objetivo_general: programa.objetivo_global || '',
-        estado: 'activo',
-        // El análisis validado viaja junto al programa: es lo que el PDF
-        // imprime y lo que explica por qué el programa es ese y no otro.
-        propuesta_ia: {
-          analisis, criterios, programa,
-          validado_el: new Date().toISOString(),
-          ejercicios_verificados: chequeo?.total || 0,
-        },
-        notas: programa.razonamiento || '',
-      });
-      alert('✅ Programa guardado en el plan clínico de ' + paciente.nombre + '.');
-    } catch (e) {
-      alert('No se pudo guardar: ' + e.message);
-    }
-  };
-
   const setCrit = (id, key, val) => setF(f => ({
     ...f, criterios_lista: f.criterios_lista.map(cr => cr.id===id ? {...cr,[key]:val} : cr)
   }));
@@ -485,25 +448,7 @@ function SesionClienteComp({ paciente, reglas=[], planesClinicos=[], guardarPlan
           </div>
 
           {/* GENERADOR IA DE PROTOCOLO */}
-          {/* EL CAMBIO DE FONDO (27/11/2026)
-              Antes acá iba AIGeneradorProtocolo, que recibía `fase={faseActual}`
-              —la fase de NEGOCIO, restaura/activa/potencia/rinde— más tres
-              campos de la evaluación, y devolvía 5-8 ejercicios inventados.
-              Ahora recibe la evaluación ENTERA ya serializada (las 62 pruebas
-              con su sensibilidad y especificidad, DN4, ROM contra normas,
-              dinamometría, escalas, ocupación, banderas) y la fase CLÍNICA.
-              Y razona antes de programar, en dos pasos. */}
-          <AIRazonadorClinico
-            paciente={paciente}
-            regiones={(ultimaEval?.regiones?.length?ultimaEval.regiones:[regionActual]).filter(Boolean)}
-            evaluacion={ultimaEval}
-            resumenDeterminista={ultimaEval?resumenClinicoMultiRegion(paciente,ultimaEval):''}
-            sesionesDisponibles={paciente?.sesionesContratadas||null}
-            reglas={reglas}
-            historial={(sesiones||[]).slice(0,4).map(sx=>`${sx.fecha||''} · ${(sx.region||'')} · fase clínica ${(sx.fase||'')} · EVA ${sx.eva_inicio ?? '?'}→${sx.eva_fin ?? '?'} · ${(sx.objetivo_sesion||sx.objetivo||'').slice(0,60)}`)}
-            onAplicar={aplicarProgramaRehab}
-            marca={brand||{}}
-            evaluador={ultimaEval?.evaluador||''}/>
+
 
           {/* EJERCICIOS DEL PROTOCOLO — auto-cargados, editables */}
           <div style={{background:'#F0FDF4',border:'1px solid #86EFAC',borderRadius:7,padding:'10px 12px',marginBottom:8}}>
@@ -910,10 +855,13 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   // de hoy). Son dos pacientes distintos: la ficha y el registro no se mueven
   // juntos, así que cada uno necesita su propia consulta.
   const { planes: planesClinicos, savePlan: savePlanClinico, deletePlan: deletePlanClinico } = usePlanesClinicos(currentPac?.id||null);
-  // Se destructura el guardado del MISMO hook del que sale la lista: si
-  // vinieran de hooks con ids distintos, el programa se guardaría al paciente
-  // equivocado. Es la misma clase de bug que el robo de filas del 20/11.
-  const { planes: planesSesion, savePlan: savePlanSesion } = usePlanesClinicos(sesionPacId||null);
+  // La última evaluación del paciente, que es de donde el razonador clínico
+  // saca TODO lo que sabe del caso: las 62 pruebas con su sensibilidad y
+  // especificidad, DN4, ROM contra normas, dinamometría, escalas, ocupación y
+  // banderas. Sin esto la IA recibiría tres campos, que es exactamente lo que
+  // hacía que no generara planes en función de la lesión cargada.
+  const evalDePlan = currentPac?.evaluaciones?.slice(-1)[0] || null;
+  const { planes: planesSesion } = usePlanesClinicos(sesionPacId||null);
 
   // ── MULTI-REGIÓN en la ficha del paciente ────────────────────────────────
   // Estas derivaciones ya existían dentro de SesionClienteComp, que es OTRO
@@ -2876,7 +2824,7 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
             {pacientes.map(p=><option key={p.id} value={p.id}>{p.nombre} {p.apellido} {p.region?`· ${p.region}`:''}</option>)}
           </select>
         </div>
-        {pacSel&&<SesionClienteComp paciente={pacSel} reglas={reglas} planesClinicos={planesSesion} guardarPlanClinico={savePlanSesion} brand={brand}/>}
+        {pacSel&&<SesionClienteComp paciente={pacSel} reglas={reglas} planesClinicos={planesSesion}/>}
         {!sesionPacId&&<div style={{...fs.card,textAlign:'center',padding:28,borderStyle:'dashed',color:GM}}>Seleccioná un paciente para ver y registrar sesiones.</div>}
       </div>
     );
@@ -2884,6 +2832,8 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
 
   const VIEWS={
     'plan-clinico':<PlanClinico paciente={currentPac} regionesList={REGIONES_LIST}
+      ultimaEval={evalDePlan} reglas={reglas}
+      resumenDeterminista={evalDePlan?resumenClinicoMultiRegion(currentPac,evalDePlan):''}
       evaluaciones={currentPac?.evaluaciones||[]} planes={planesClinicos}
       savePlan={savePlanClinico} deletePlan={deletePlanClinico}
       sesiones={todasSesiones?.filter(x=>x.paciente_id===currentPac?.id)||[]}

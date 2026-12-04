@@ -58,10 +58,8 @@ async function callClaude(userPrompt, maxTokens = 2000) {
 // Los prompts, la forma de los criterios y la validación contra la biblioteca
 // viven afuera para que se puedan probar sin montar React: los arneses
 // qa/fisioCriterios.mjs y qa/fisioRazonamiento.mjs los ejercitan directo.
-import { promptAnalisisClinico, promptPlanRehab, validarPlanContraBiblioteca,
-         nombreDeEjercicio } from "./fisioRazonamiento.js";
-import { criterioVacio, evaluarFase, EJES, METRICAS } from "./fisioCriterios.js";
-import { informeRehabHTML } from "./pdfRehab.js";
+import { promptAnalisisClinico, promptEnriquecerPlan,
+         fusionarPlanConIA } from "./fisioRazonamiento.js";
 
 // ─── COLORES / ESTILOS ────────────────────────────────────────────────────────
 const AI = "#6D28D9";  // violeta IA
@@ -187,45 +185,44 @@ export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, 
     </div>
   );
 }
-
-// ─── MÓDULO 2: GENERADOR DE PROTOCOLO CLÍNICO ────────────────────────────────
 // ═══════════════════════════════════════════════════════════════════════════
-// MÓDULO 2: EL RAZONADOR CLÍNICO — DOS PASOS
+// MÓDULO 2: EL RAZONADOR CLÍNICO — RAZONA EL CASO Y MEJORA EL PLAN DEL MOTOR
 // ═══════════════════════════════════════════════════════════════════════════
-// REEMPLAZA a AIGeneradorProtocolo, que pedía "5-8 ejercicios para la fase X
-// en región Y" con tres campos de la evaluación y la fase de NEGOCIO. Devolvía
-// una lista de ejercicios inventados y tres frases de criterio. Manu el
-// 27/11/2026: "la IA no genera planes ni sesiones claras en función de la
-// lesión cargada, los criterios no están bien establecidos y el PDF no brinda
-// información suficiente". El PDF era pobre porque no había nada que imprimir.
+// DÓNDE VIVE Y POR QUÉ IMPORTA (corregido el 04/12/2026)
+// Va DENTRO del generador de planes de PlanClinico, pegado al botón que Manu
+// ya usa. La versión anterior vivía en SesionClienteComp —la pantalla de
+// registrar sesiones, que ni siquiera es una pestaña— y guardaba el programa
+// en `propuesta_ia`, una columna que la pantalla de planes NO LEE. Resultado
+// medido en una semana: cero programas guardados, cero errores en producción.
+// No falló: nunca llegó a correr, y si hubiera corrido habría quedado
+// invisible. Manu lo reportó como "no había quedado funcionando bien".
 //
-// PASO 1 — Análisis: interpretación, hipótesis rankeadas con su fundamento,
-//          qué no dejar pasar, Fase 0 si las señales la justifican, criterios
-//          de avance con umbral, y qué falta medir.
-// PASO 2 — Programa: fases y sesiones sobre el análisis YA VALIDADO por el
-//          clínico, prescribiendo SOLO de la biblioteca de rehab.
+// QUÉ HACE, EN DOS PASOS
+// PASO 1 · Razona el caso: interpretación de hallazgos, hipótesis rankeadas
+//          apoyadas en la especificidad de cada prueba, qué no dejar pasar y
+//          con qué derivar, Fase 0 si las señales la justifican.
+// PASO 2 · Mejora el plan que el motor YA armó: elige los ejercicios de la
+//          biblioteca para cada fase de cada región y convierte los criterios
+//          de salida —hoy frases sueltas— en criterios medibles con umbral.
 //
-// Los dos pasos están separados porque la hipótesis todavía no está cerrada
-// cuando se arranca: si la IA genera 12 semanas de una pasada sobre una
-// hipótesis equivocada, son 12 semanas de plan equivocado. Decisión de Manu.
+// LO QUE NO TOCA, A PROPÓSITO
+// El horizonte, el reparto de fases, las semanas y el presupuesto de sesiones
+// los decide el motor según el tejido evaluado. Eso son plazos de curación,
+// no opiniones, y la IA no los discute.
 export function AIRazonadorClinico({
-  paciente, regiones = [], evaluacion, resumenDeterminista = '',
-  sesionesDisponibles = null, reglas = [], historial = [], onAplicar,
-  marca = {}, evaluador = '',
+  plan, evaluacion, resumenDeterminista = '', regiones = [],
+  reglas = [], historial = [], onPlanMejorado,
 }) {
   const [show, setShow]       = useState(false);
   const [paso, setPaso]       = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState(null);
   const [analisis, setAnalisis] = useState(null);
-  const [criterios, setCriterios] = useState([]);
-  const [programa, setPrograma]   = useState(null);
-  const [chequeo, setChequeo]     = useState(null);
-  const [frecuencia, setFrecuencia] = useState(2);
+  const [fusion, setFusion]     = useState(null);
 
-  const regs = regiones.length ? regiones : (evaluacion?.region ? [evaluacion.region] : []);
+  const regs = regiones.length ? regiones
+    : (plan?.fases_detalle || []).map(d => d.region).filter(Boolean);
 
-  // ─── PASO 1 ──────────────────────────────────────────────────────────────
   const analizar = async () => {
     setLoading(true); setError(null);
     try {
@@ -236,99 +233,88 @@ export function AIRazonadorClinico({
         historial, ctxReglasTexto: ctxReglas(reglas, 'rehab'),
       }), 4000);
       setAnalisis(data);
-      // Los criterios se vuelven editables al toque: la IA elige los ejes y
-      // Manu agrega, cambia o borra. Es lo que pidió explícitamente.
-      setCriterios((data.criterios_propuestos || []).map(c => criterioVacio({ ...c, origen: 'ia' })));
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
 
-  // ─── PASO 2 ──────────────────────────────────────────────────────────────
-  const construir = async () => {
+  const mejorar = async () => {
     setLoading(true); setError(null);
     try {
-      const data = await callClaude(promptPlanRehab({
-        analisis: { ...analisis, criterios_propuestos: criterios },
-        resumenDeterminista, regiones: regs, sesionesDisponibles, frecuencia,
+      const salida = await callClaude(promptEnriquecerPlan({
+        plan, analisis, resumenDeterminista, regiones: regs,
         ocupacion: evaluacion?.ocupacion || '', deporte: evaluacion?.deporte || '',
         objetivoPaciente: evaluacion?.objetivo || '',
         ctxReglasTexto: ctxReglas(reglas, 'rehab'),
       }), 8000);
-      // Se verifica que cada ejercicio exista ANTES de mostrar el programa: un
-      // id inventado es un fisio mirando una línea vacía con el paciente
-      // adelante.
-      setChequeo(validarPlanContraBiblioteca(data, regs));
-      setPrograma(data); setPaso(2);
+      // La fusión descarta los ejercicios inventados ANTES de mostrar nada:
+      // un id que no existe es un fisio abriendo la ficha y no encontrando el
+      // ejercicio, con el paciente adelante.
+      setFusion(fusionarPlanConIA(plan, salida, regs));
+      setPaso(2);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
 
-  // El criterio se evalúa EN VIVO contra la evaluación guardada, así Manu ve
-  // al escribirlo si es exigible o si le falta el dato. Eso es lo que enseña
-  // cuál criterio sirve: "falta medir la fuerza del supraespinoso" le dice qué
-  // ir a medir, en lugar de dejarlo con una frase linda que nadie puede usar.
-  const ctxCrit = { ev: evaluacion || {}, region: regs[0] || '', sesiones: [], confirmaciones: {} };
-  const veredicto = evaluarFase(criterios, ctxCrit);
-
-  const setCr = (id, k, v) => setCriterios(cs => cs.map(c => c.id === id ? { ...c, [k]: v, origen: 'manu' } : c));
-  const delCr = (id) => setCriterios(cs => cs.filter(c => c.id !== id));
-  const addCr = () => setCriterios(cs => [...cs, criterioVacio({ origen: 'manu', que: '', porque: '' })]);
-
   const COLOR_PROB = { alta:R, 'moderada-alta':AM, moderada:'#CA8A04', baja:G3 };
-  const COLOR_EST  = { cumplido:GN, no_cumplido:R, pendiente:G3 };
-  const ICONO_EST  = { cumplido:'✓', no_cumplido:'✗', pendiente:'○' };
 
   if (!show) return (
-    <button onClick={()=>setShow(true)} style={{...as.btn(),marginBottom:8,width:'100%',justifyContent:'center'}}>
-      🩺 Razonar el caso y armar el programa de rehabilitación
+    <button onClick={()=>setShow(true)}
+      style={{...as.btn(),width:'100%',justifyContent:'center',marginTop:9,marginBottom:4}}>
+      🩺 Razonar el caso y mejorar este plan con la IA
     </button>
   );
 
   return (
-    <div style={{...as.card,marginBottom:12}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:4}}>
-        <div style={{fontSize:13,fontWeight:800,color:AI}}>
-          🩺 Razonamiento clínico — paso {paso} de 2: {paso===1?'análisis del caso':'programa por fases'}
+    <div style={{...as.card,marginTop:9,marginBottom:9}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:3}}>
+        <div style={{fontSize:12,fontWeight:800,color:AI}}>
+          🩺 Razonamiento clínico — paso {paso} de 2: {paso===1?'el caso':'los ejercicios y los criterios'}
         </div>
-        <button onClick={()=>{setShow(false);setAnalisis(null);setPrograma(null);setError(null);setPaso(1);}} style={as.btnOutline}>✕</button>
+        <button onClick={()=>{setShow(false);setAnalisis(null);setFusion(null);setError(null);setPaso(1);}}
+          style={as.btnOutline}>✕</button>
       </div>
-      <div style={{fontSize:10,color:G4,marginBottom:10}}>
+      <div style={{fontSize:10,color:G4,marginBottom:9}}>
         {paso===1
-          ? `Lee la evaluación completa de ${regs.length} región(es) con sus pruebas, su sensibilidad y su especificidad. Primero razona el caso; el programa se arma después, cuando vos valides el análisis.`
-          : `Construido sobre el análisis que validaste, prescribiendo solo de la biblioteca de rehabilitación.`}
+          ? `Lee la evaluación completa con sus pruebas, su sensibilidad y su especificidad. El plazo, las fases y las semanas los decidió el motor según el tejido: eso no se toca.`
+          : `Los ejercicios salen de tu biblioteca de rehabilitación y los criterios vienen con umbral medible.`}
       </div>
 
       {!resumenDeterminista && (
         <div style={{background:'#FEF3C7',border:'1px solid #FCD34D',borderRadius:6,padding:'8px 10px',fontSize:11,marginBottom:8}}>
-          ⚠ No hay una evaluación cargada para este paciente. Sin evaluación la IA no tiene de dónde razonar: cargá una primero.
+          ⚠ No hay evaluación cargada: sin eso la IA no tiene de dónde razonar.
         </div>
       )}
 
       {error && (
         <div style={{background:'#FEF2F2',border:'1px solid #FCA5A5',borderRadius:6,padding:'8px 10px',fontSize:11,color:R,marginBottom:8}}>
           <strong>Error:</strong> {error}
-          <br/><button onClick={paso===1?analizar:construir} style={{...as.btn(R),marginTop:5,fontSize:10}}>Reintentar</button>
+          <br/><button onClick={paso===1?analizar:mejorar} style={{...as.btn(R),marginTop:5,fontSize:10}}>Reintentar</button>
         </div>
       )}
 
-      {loading && <Spinner msg={paso===1?'Interpretando hallazgos y rankeando hipótesis...':'Armando fases, sesiones y criterios...'}/>}
+      {loading && <Spinner msg={paso===1?'Interpretando hallazgos y rankeando hipótesis...':'Eligiendo ejercicios y midiendo los criterios...'}/>}
 
-      {/* ─── PASO 1: EL ANÁLISIS ─────────────────────────────────────────── */}
+      {/* ─── PASO 1 ──────────────────────────────────────────────────────── */}
       {!loading && paso===1 && !analisis && resumenDeterminista && (
-        <button onClick={analizar} style={{...as.btn(),width:'100%',justifyContent:'center'}}>
-          ✨ Analizar el caso — {regs.length} región(es)
-        </button>
+        <div style={{display:'flex',gap:7}}>
+          <button onClick={analizar} style={{...as.btn(),flex:1,justifyContent:'center'}}>
+            ✨ Analizar el caso — {regs.length} región(es)
+          </button>
+          {/* Se puede saltear: a veces el caso está claro y solo se quieren los
+              ejercicios y los criterios medibles. */}
+          <button onClick={mejorar} style={{...as.btnOutline,fontSize:10}}>
+            Saltear y solo mejorar el plan →
+          </button>
+        </div>
       )}
 
       {!loading && paso===1 && analisis && (
         <div>
-          {/* Lo que no se puede dejar pasar va PRIMERO: si hay que derivar, eso
-              manda sobre cualquier programa de ejercicios. */}
           {(analisis.no_dejar_pasar||[]).length>0 && (
-            <div style={{background:'#FEF2F2',border:`2px solid ${R}`,borderRadius:7,padding:'10px 12px',marginBottom:10}}>
-              <div style={{fontSize:11,fontWeight:800,color:R,marginBottom:6}}>⚠ NO DEJAR PASAR — antes de tratar</div>
+            <div style={{background:'#FEF2F2',border:`2px solid ${R}`,borderRadius:7,padding:'10px 12px',marginBottom:9}}>
+              <div style={{fontSize:11,fontWeight:800,color:R,marginBottom:5}}>⚠ NO DEJAR PASAR — antes de tratar</div>
               {analisis.no_dejar_pasar.map((x,i)=>(
-                <div key={i} style={{marginBottom:6,fontSize:11}}>
+                <div key={i} style={{marginBottom:5,fontSize:11}}>
                   <div style={{fontWeight:700}}>{x.que}</div>
                   <div style={{color:G4,fontSize:10}}>{x.por_que}</div>
                   <div style={{color:R,fontSize:10,fontWeight:700}}>→ Derivar si: {x.derivar_si}</div>
@@ -338,270 +324,179 @@ export function AIRazonadorClinico({
           )}
 
           {analisis.lectura_global && (
-            <div style={{background:WH,border:`1px solid ${AI_BORDER}`,borderRadius:7,padding:'10px 12px',marginBottom:10}}>
-              <div style={{fontSize:9,color:G3,textTransform:'uppercase',letterSpacing:'.04em',fontWeight:700,marginBottom:4}}>Lectura global del caso</div>
+            <div style={{background:WH,border:`1px solid ${AI_BORDER}`,borderRadius:7,padding:'9px 11px',marginBottom:9}}>
+              <div style={{fontSize:9,color:G3,textTransform:'uppercase',letterSpacing:'.04em',fontWeight:700,marginBottom:3}}>Lectura global</div>
               <div style={{fontSize:11,lineHeight:1.6}}>{analisis.lectura_global}</div>
             </div>
           )}
 
           {(analisis.interpretacion||[]).map((s,i)=>(
-            <div key={i} style={{background:WH,borderRadius:6,padding:'8px 10px',marginBottom:6,borderLeft:`3px solid ${AI}`}}>
-              <div style={{fontSize:11,fontWeight:800,marginBottom:3}}>{s.sistema}</div>
+            <div key={i} style={{background:WH,borderRadius:6,padding:'7px 10px',marginBottom:5,borderLeft:`3px solid ${AI}`}}>
+              <div style={{fontSize:11,fontWeight:800,marginBottom:2}}>{s.sistema}</div>
               {(s.hallazgos||[]).map((h,j)=><div key={j} style={{fontSize:10,color:G4}}>· {h}</div>)}
-              {s.lectura && <div style={{fontSize:10,marginTop:4,fontStyle:'italic',color:'#1D4ED8',lineHeight:1.5}}>{s.lectura}</div>}
+              {s.lectura && <div style={{fontSize:10,marginTop:3,fontStyle:'italic',color:'#1D4ED8',lineHeight:1.5}}>{s.lectura}</div>}
             </div>
           ))}
 
-          {(analisis.hipotesis||[]).length>0 && (
-            <div style={{marginTop:10,marginBottom:10}}>
-              <div style={{fontSize:9,color:G3,textTransform:'uppercase',letterSpacing:'.04em',fontWeight:700,marginBottom:5}}>Hipótesis de trabajo, en orden</div>
-              {analisis.hipotesis.map((h,i)=>(
-                <div key={i} style={{background:WH,borderRadius:6,padding:'9px 11px',marginBottom:6,border:`1px solid ${G2}`}}>
-                  <div style={{display:'flex',gap:8,alignItems:'center',marginBottom:4}}>
-                    <span style={{background:COLOR_PROB[h.probabilidad]||G3,color:WH,fontSize:8,fontWeight:800,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>{h.probabilidad}</span>
-                    <span style={{fontSize:11,fontWeight:800}}>{h.n}. {h.titulo}</span>
-                  </div>
-                  {h.fundamento && <div style={{fontSize:10,color:G4,marginBottom:4,lineHeight:1.5}}>{h.fundamento}</div>}
-                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,fontSize:9}}>
-                    <div>
-                      <div style={{color:GN,fontWeight:700,marginBottom:2}}>A favor</div>
-                      {(h.a_favor||[]).map((x,j)=><div key={j} style={{color:G4}}>+ {x}</div>)}
-                    </div>
-                    <div>
-                      <div style={{color:AM,fontWeight:700,marginBottom:2}}>En contra / falta</div>
-                      {(h.en_contra||[]).map((x,j)=><div key={j} style={{color:G4}}>− {x}</div>)}
-                    </div>
-                  </div>
-                  {(h.como_confirmar||[]).length>0 && (
-                    <div style={{marginTop:5,fontSize:9,background:'#EFF6FF',borderRadius:4,padding:'4px 7px'}}>
-                      <strong style={{color:'#1D4ED8'}}>Para confirmarla:</strong> {h.como_confirmar.join(' · ')}
-                    </div>
-                  )}
+          {(analisis.hipotesis||[]).map((h,i)=>(
+            <div key={i} style={{background:WH,borderRadius:6,padding:'8px 11px',marginBottom:5,border:`1px solid ${G2}`}}>
+              <div style={{display:'flex',gap:7,alignItems:'center',marginBottom:3}}>
+                <span style={{background:COLOR_PROB[h.probabilidad]||G3,color:WH,fontSize:8,fontWeight:800,padding:'2px 7px',borderRadius:99,textTransform:'uppercase'}}>{h.probabilidad}</span>
+                <span style={{fontSize:11,fontWeight:800}}>{h.n}. {h.titulo}</span>
+              </div>
+              {h.fundamento && <div style={{fontSize:10,color:G4,marginBottom:3,lineHeight:1.5}}>{h.fundamento}</div>}
+              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,fontSize:9}}>
+                <div>
+                  <div style={{color:GN,fontWeight:700}}>A favor</div>
+                  {(h.a_favor||[]).map((x,j)=><div key={j} style={{color:G4}}>+ {x}</div>)}
                 </div>
-              ))}
+                <div>
+                  <div style={{color:AM,fontWeight:700}}>En contra / falta</div>
+                  {(h.en_contra||[]).map((x,j)=><div key={j} style={{color:G4}}>− {x}</div>)}
+                </div>
+              </div>
+              {(h.como_confirmar||[]).length>0 && (
+                <div style={{marginTop:4,fontSize:9,background:'#EFF6FF',borderRadius:4,padding:'4px 7px'}}>
+                  <strong style={{color:'#1D4ED8'}}>Para confirmarla:</strong> {h.como_confirmar.join(' · ')}
+                </div>
+              )}
             </div>
-          )}
+          ))}
 
           {analisis.fase0?.necesaria && (
-            <div style={{background:'#EFF6FF',border:'1px solid #93C5FD',borderRadius:7,padding:'10px 12px',marginBottom:10}}>
-              <div style={{fontSize:11,fontWeight:800,color:'#1D4ED8',marginBottom:3}}>
+            <div style={{background:'#EFF6FF',border:'1px solid #93C5FD',borderRadius:7,padding:'9px 11px',marginBottom:9}}>
+              <div style={{fontSize:11,fontWeight:800,color:'#1D4ED8',marginBottom:2}}>
                 🔍 Fase 0 — confirmación clínica ({analisis.fase0.sesiones} sesión{analisis.fase0.sesiones>1?'es':''})
               </div>
-              <div style={{fontSize:10,color:G4,marginBottom:5}}>{analisis.fase0.por_que}</div>
+              <div style={{fontSize:10,color:G4,marginBottom:4}}>{analisis.fase0.por_que}</div>
               {(analisis.fase0.bateria||[]).map((b,i)=>(
-                <div key={i} style={{fontSize:10,marginBottom:2}}>
-                  <strong>{b.area}:</strong> {(b.pruebas||[]).join(', ')}
-                </div>
+                <div key={i} style={{fontSize:10}}><strong>{b.area}:</strong> {(b.pruebas||[]).join(', ')}</div>
               ))}
-              {analisis.fase0.que_decide && <div style={{fontSize:10,marginTop:5,fontStyle:'italic',color:'#1D4ED8'}}>Qué decide: {analisis.fase0.que_decide}</div>}
             </div>
           )}
 
-          {/* ─── CRITERIOS EDITABLES, EVALUADOS EN VIVO ─────────────────────
-              Acá está el arreglo del reclamo "los criterios no los contempla la
-              programación": cada criterio es un dato con umbral, y el estado
-              que se ve al costado lo calcula el sistema contra la evaluación
-              guardada. Si dice "falta medir", eso es lo que hay que ir a medir. */}
-          <div style={{background:WH,border:`1px solid ${AI_BORDER}`,borderRadius:7,padding:'10px 12px',marginBottom:10}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-              <div style={{fontSize:10,fontWeight:800,color:AI}}>Criterios para pasar de fase ({criterios.length})</div>
-              <button onClick={addCr} style={{...as.btnOutline,fontSize:10}}>+ Agregar criterio</button>
-            </div>
-            <div style={{fontSize:9,color:G3,marginBottom:8}}>
-              Los eligió la IA para este caso. Cambialos, agregá o borrá los que quieras: el estado de la derecha lo calcula el sistema contra la evaluación cargada.
-            </div>
-            {veredicto.criterios.map((ev,i)=>{
-              const cr = criterios[i]; if(!cr) return null;
-              return (
-                <div key={cr.id} style={{background:G1,borderRadius:6,padding:'7px 9px',marginBottom:5}}>
-                  <div style={{display:'flex',gap:6,alignItems:'center',marginBottom:4}}>
-                    <select value={cr.eje} onChange={e=>setCr(cr.id,'eje',e.target.value)} style={{...as.inp,width:120,fontSize:10}}>
-                      {Object.entries(EJES).map(([k,v])=><option key={k} value={k}>{v.icon} {v.label}</option>)}
-                    </select>
-                    <input value={cr.que} onChange={e=>setCr(cr.id,'que',e.target.value)} placeholder="qué se mide, en palabras" style={{...as.inp,flex:1,fontSize:10}}/>
-                    <span style={{color:COLOR_EST[ev.estado],fontWeight:800,fontSize:11,whiteSpace:'nowrap'}}>
-                      {ICONO_EST[ev.estado]} {ev.valor||'—'}
-                    </span>
-                    <button onClick={()=>delCr(cr.id)} style={{background:'none',border:'none',color:R,cursor:'pointer',fontSize:13}} title="Borrar este criterio">✕</button>
-                  </div>
-                  <div style={{display:'flex',gap:5,alignItems:'center'}}>
-                    <select value={cr.metrica} onChange={e=>setCr(cr.id,'metrica',e.target.value)} style={{...as.inp,width:155,fontSize:9}}>
-                      {Object.entries(METRICAS).map(([k,m])=><option key={k} value={k}>{m.label}{m.auto?'':' (a mano)'}</option>)}
-                    </select>
-                    <input value={cr.ref||''} onChange={e=>setCr(cr.id,'ref',e.target.value)} placeholder="qué (mov./músculo/escala)" style={{...as.inp,flex:1,fontSize:9}}/>
-                    <select value={cr.operador} onChange={e=>setCr(cr.id,'operador',e.target.value)} style={{...as.inp,width:62,fontSize:9}}>
-                      {['>=','<=','==','negativo'].map(o=><option key={o} value={o}>{o}</option>)}
-                    </select>
-                    <input type="number" value={cr.umbral??''} onChange={e=>setCr(cr.id,'umbral',e.target.value)} placeholder="umbral" style={{...as.inp,width:70,fontSize:9}}/>
-                    <select value={cr.lado||''} onChange={e=>setCr(cr.id,'lado',e.target.value||null)} style={{...as.inp,width:88,fontSize:9}}>
-                      <option value="">sin lado</option><option value="derecho">derecho</option>
-                      <option value="izquierdo">izquierdo</option><option value="bilateral">bilateral</option>
-                    </select>
-                    <label style={{fontSize:9,color:G4,display:'flex',alignItems:'center',gap:3,whiteSpace:'nowrap'}}>
-                      <input type="checkbox" checked={cr.obligatorio!==false} onChange={e=>setCr(cr.id,'obligatorio',e.target.checked)}/>oblig.
-                    </label>
-                  </div>
-                  <div style={{fontSize:9,color:ev.estado==='pendiente'?AM:G3,marginTop:3}}>
-                    {ev.detalle}{cr.porque?` · ${cr.porque}`:''}
-                    {cr.origen==='manu'&&<span style={{marginLeft:5,color:AI,fontWeight:700}}>editado por vos</span>}
-                  </div>
-                </div>
-              );
-            })}
-            <div style={{marginTop:7,padding:'6px 9px',borderRadius:5,fontSize:10,fontWeight:700,
-              background:veredicto.veredicto==='avanza'?'#DCFCE7':veredicto.veredicto==='no_avanza'?'#FEF2F2':'#FEF3C7',
-              color:veredicto.veredicto==='avanza'?GN:veredicto.veredicto==='no_avanza'?R:AM}}>
-              Hoy: {veredicto.motivo}
-            </div>
-          </div>
-
           {(analisis.faltantes_evaluacion||[]).length>0 && (
-            <div style={{background:'#FEF3C7',border:'1px solid #FCD34D',borderRadius:7,padding:'9px 11px',marginBottom:10}}>
-              <div style={{fontSize:10,fontWeight:800,color:AM,marginBottom:4}}>📋 Falta en la evaluación</div>
+            <div style={{background:'#FEF3C7',border:'1px solid #FCD34D',borderRadius:7,padding:'8px 11px',marginBottom:9}}>
+              <div style={{fontSize:10,fontWeight:800,color:AM,marginBottom:3}}>📋 Falta en la evaluación</div>
               {analisis.faltantes_evaluacion.map((f,i)=>(
-                <div key={i} style={{fontSize:10,marginBottom:3}}>
-                  <strong>{f.que}</strong> <span style={{color:G4}}>— {f.por_que}</span>
-                </div>
+                <div key={i} style={{fontSize:10}}><strong>{f.que}</strong> <span style={{color:G4}}>— {f.por_que}</span></div>
               ))}
             </div>
           )}
 
           {analisis.advertencia && (
-            <div style={{fontSize:9,color:G4,fontStyle:'italic',marginBottom:10,padding:'6px 9px',background:G1,borderRadius:5}}>
+            <div style={{fontSize:9,color:G4,fontStyle:'italic',marginBottom:9,padding:'6px 9px',background:G1,borderRadius:5}}>
               {analisis.advertencia}
             </div>
           )}
 
-          <div style={{display:'flex',gap:7,alignItems:'center'}}>
-            <label style={{fontSize:10,color:G4,whiteSpace:'nowrap'}}>Frecuencia:</label>
-            <select value={frecuencia} onChange={e=>setFrecuencia(parseInt(e.target.value))} style={{...as.inp,width:110,fontSize:10}}>
-              {[1,2,3].map(n=><option key={n} value={n}>{n}/semana</option>)}
-            </select>
+          <div style={{display:'flex',gap:7}}>
             <button onClick={analizar} style={{...as.btnOutline,fontSize:10}}>↻ Reanalizar</button>
-            <button onClick={construir} style={{...as.btn(),flex:1,justifyContent:'center'}}>
-              ✓ Validar el análisis y construir el programa →
+            <button onClick={mejorar} style={{...as.btn(),flex:1,justifyContent:'center'}}>
+              ✓ Con este análisis, mejorar el plan →
             </button>
           </div>
         </div>
       )}
 
-      {/* ─── PASO 2: EL PROGRAMA ─────────────────────────────────────────── */}
-      {!loading && paso===2 && programa && (
+      {/* ─── PASO 2 ──────────────────────────────────────────────────────── */}
+      {!loading && paso===2 && fusion && (
         <div>
-          {chequeo && !chequeo.ok && (
-            <div style={{background:'#FEF2F2',border:`2px solid ${R}`,borderRadius:7,padding:'9px 11px',marginBottom:9,fontSize:11,color:R}}>
-              <strong>⚠ El programa tiene ejercicios que no existen en la biblioteca.</strong>
-              <div style={{fontSize:10,marginTop:3}}>{chequeo.mensaje}</div>
-              <button onClick={construir} style={{...as.btn(R),marginTop:5,fontSize:10}}>↻ Regenerar el programa</button>
-            </div>
-          )}
-
-          <div style={{background:WH,border:`1px solid ${AI_BORDER}`,borderRadius:7,padding:'10px 12px',marginBottom:9}}>
-            <div style={{fontSize:12,fontWeight:800,color:AI}}>{programa.titulo}</div>
-            <div style={{fontSize:11,color:G4,marginTop:3,lineHeight:1.5}}>{programa.objetivo_global}</div>
-            <div style={{display:'flex',gap:12,fontSize:10,color:G3,marginTop:6}}>
-              <span>📅 {programa.semanas_total} semanas</span>
-              <span>🔁 {programa.sesiones_total} sesiones</span>
-              <span>📚 {chequeo?.total||0} ejercicios{chequeo?.ok?' ✓ verificados':''}</span>
-            </div>
+          <div style={{background:fusion.cambios?'#DCFCE7':'#FEF3C7',borderRadius:7,padding:'9px 11px',marginBottom:9,fontSize:11,fontWeight:700,
+            color:fusion.cambios?GN:AM}}>
+            {fusion.cambios
+              ? `Mejoró ${fusion.cambios} fase(s): ejercicios elegidos de tu biblioteca y criterios con umbral medible.`
+              : 'No se pudo mejorar ninguna fase. El plan queda como lo armó el motor.'}
           </div>
 
-          {(programa.progresion||[]).length>0 && (
-            <div style={{background:G1,borderRadius:6,padding:'8px 10px',marginBottom:9}}>
-              <div style={{fontSize:9,color:G3,fontWeight:700,textTransform:'uppercase',marginBottom:4}}>Progresión de carga</div>
-              <div style={{fontSize:10,color:G4,lineHeight:1.7}}>{programa.progresion.join('  →  ')}</div>
+          {fusion.fantasmas.length>0 && (
+            <div style={{background:'#FEF2F2',border:`1px solid ${R}`,borderRadius:6,padding:'8px 10px',marginBottom:9,fontSize:10,color:R}}>
+              <strong>{fusion.fantasmas.length} ejercicio(s) que la IA nombró no existen en la biblioteca</strong> y se descartaron:
+              {' '}{fusion.fantasmas.map(f=>`${f.id} (${f.region}/${f.fase})`).join(', ')}
             </div>
           )}
 
-          {(programa.fases||[]).map((f,i)=>(
-            <div key={i} style={{background:WH,borderRadius:7,padding:'9px 11px',marginBottom:7,borderLeft:`4px solid ${AI}`}}>
-              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-                <div style={{fontSize:11,fontWeight:800}}>{f.label}</div>
-                <div style={{fontSize:9,color:G3}}>sem {f.semanas} · {f.sesiones} ses · {f.frecuencia}</div>
-              </div>
-              <div style={{fontSize:10,color:G4,marginTop:2,marginBottom:5}}>{f.objetivo}</div>
+          {fusion.avisos.length>0 && (
+            <div style={{background:'#FEF3C7',borderRadius:6,padding:'8px 10px',marginBottom:9,fontSize:10,color:AM}}>
+              {fusion.avisos.map((a,i)=><div key={i}>· {a}</div>)}
+            </div>
+          )}
 
-              {(f.criterios_para_salir||[]).length>0 && (
-                <div style={{background:'#EFF6FF',borderRadius:5,padding:'5px 8px',marginBottom:5,fontSize:9}}>
-                  <strong style={{color:'#1D4ED8'}}>Para salir de esta fase:</strong>
-                  {f.criterios_para_salir.map((c,j)=>(
-                    <div key={j} style={{color:'#1D4ED8'}}>→ {c.que} ({c.operador} {c.umbral})</div>
+          {/* Lo que va a quedar en el plan, fase por fase */}
+          {(fusion.plan.fases_detalle||[]).map((d,i)=>(
+            <div key={i} style={{marginBottom:9}}>
+              <div style={{fontSize:11,fontWeight:800,marginBottom:4}}>{d.region}{d.tejido?` · ${d.tejido}`:''}</div>
+              {(d.fases||[]).map((f,j)=>(
+                <div key={j} style={{background:WH,borderRadius:6,padding:'8px 10px',marginBottom:5,borderLeft:`3px solid ${AI}`}}>
+                  <div style={{display:'flex',justifyContent:'space-between'}}>
+                    <span style={{fontSize:10,fontWeight:800}}>{f.label}</span>
+                    <span style={{fontSize:9,color:G3}}>sem {f.semanaDesde}–{f.semanaHasta}</span>
+                  </div>
+                  {f.porque && <div style={{fontSize:9,color:'#1D4ED8',fontStyle:'italic',marginTop:2}}>{f.porque}</div>}
+                  {(f.ejercicios||[]).map((e,k)=>(
+                    <div key={k} style={{fontSize:9,color:G4,marginTop:2}}>
+                      · {e.nombre} <strong style={{color:AI}}>{e.param}</strong>
+                      {e.notas?<span style={{color:'#1D4ED8'}}> · {e.notas}</span>:null}
+                      {e.origen!=='ia'?<span style={{color:G3}}> (del catálogo)</span>:null}
+                    </div>
                   ))}
-                </div>
-              )}
-
-              {(f.sesiones_detalle||[]).map((s,j)=>(
-                <div key={j} style={{background:G1,borderRadius:5,padding:'6px 8px',marginBottom:4}}>
-                  <div style={{fontSize:10,fontWeight:700,marginBottom:3}}>Sesión {s.n} — {s.titulo}</div>
-                  {(s.bloques||[]).map((b,k)=>(
-                    <div key={k} style={{marginBottom:3}}>
-                      <div style={{fontSize:9,color:AI,fontWeight:700,textTransform:'uppercase'}}>{b.tipo}</div>
-                      {(b.ejercicios||[]).map((e,l)=>(
-                        <div key={l} style={{fontSize:9,color:G4}}>
-                          · {nombreDeEjercicio(e.id)} — <strong>{e.param}</strong>
-                          {e.nota?<span style={{color:'#1D4ED8'}}> · {e.nota}</span>:null}
+                  {(f.criterios||[]).filter(c=>c&&c.umbral!==undefined).length>0 && (
+                    <div style={{marginTop:5,background:'#EFF6FF',borderRadius:4,padding:'4px 7px'}}>
+                      <div style={{fontSize:8,color:'#1D4ED8',fontWeight:800,textTransform:'uppercase'}}>Para salir de esta fase</div>
+                      {f.criterios.filter(c=>c&&c.umbral!==undefined).map((c,k)=>(
+                        <div key={k} style={{fontSize:9,color:'#1D4ED8'}}>
+                          → {c.que} <strong>{c.operador} {c.umbral}</strong>
+                          {c.porque?<span style={{opacity:.75}}> · {c.porque}</span>:null}
                         </div>
                       ))}
                     </div>
-                  ))}
-                  {s.vigilar && <div style={{fontSize:9,color:AM,marginTop:2}}>⚠ Vigilar: {s.vigilar}</div>}
+                  )}
                 </div>
               ))}
             </div>
           ))}
 
-          {(programa.faltan_en_biblioteca||[]).length>0 && (
-            <div style={{background:'#FEF3C7',border:'1px solid #FCD34D',borderRadius:7,padding:'9px 11px',marginBottom:9}}>
-              <div style={{fontSize:10,fontWeight:800,color:AM,marginBottom:4}}>📚 Le faltó en la biblioteca</div>
-              <div style={{fontSize:9,color:G4,marginBottom:4}}>No los inventó dentro del programa. Agregalos a la biblioteca y reconstruí si los querés incluir.</div>
-              {programa.faltan_en_biblioteca.map((x,i)=>(
-                <div key={i} style={{fontSize:10}}>· <strong>{x.nombre}</strong> — {x.para_que} <span style={{color:G3}}>({x.fase})</span></div>
+          {(fusion.plan.faltan_en_biblioteca||[]).length>0 && (
+            <div style={{background:'#FEF3C7',border:'1px solid #FCD34D',borderRadius:7,padding:'8px 11px',marginBottom:9}}>
+              <div style={{fontSize:10,fontWeight:800,color:AM,marginBottom:3}}>📚 Le faltó en la biblioteca</div>
+              <div style={{fontSize:9,color:G4,marginBottom:3}}>No los inventó dentro del plan. Agregalos a Rehab si los querés usar.</div>
+              {fusion.plan.faltan_en_biblioteca.map((x,i)=>(
+                <div key={i} style={{fontSize:10}}>· <strong>{x.nombre}</strong> — {x.para_que} <span style={{color:G3}}>({x.region}/{x.fase})</span></div>
               ))}
             </div>
           )}
 
-          {programa.dosis_fuera_de_sesion && (
-            <div style={{background:WH,borderRadius:6,padding:'8px 10px',marginBottom:7,border:`1px solid ${G2}`}}>
-              <div style={{fontSize:9,color:G3,fontWeight:700,textTransform:'uppercase',marginBottom:3}}>Fuera de la sesión</div>
-              <div style={{fontSize:10,color:G4,lineHeight:1.5}}>{programa.dosis_fuera_de_sesion}</div>
+          {fusion.plan.dosis_fuera_de_sesion && (
+            <div style={{background:WH,borderRadius:6,padding:'8px 10px',marginBottom:5,border:`1px solid ${G2}`}}>
+              <div style={{fontSize:9,color:G3,fontWeight:700,textTransform:'uppercase',marginBottom:2}}>Fuera de la sesión</div>
+              <div style={{fontSize:10,color:G4,lineHeight:1.5}}>{fusion.plan.dosis_fuera_de_sesion}</div>
             </div>
           )}
 
-          {(programa.educacion_paciente||[]).length>0 && (
-            <div style={{background:WH,borderRadius:6,padding:'8px 10px',marginBottom:7,border:`1px solid ${G2}`}}>
-              <div style={{fontSize:9,color:G3,fontWeight:700,textTransform:'uppercase',marginBottom:3}}>Para explicarle al paciente</div>
-              {programa.educacion_paciente.map((x,i)=><div key={i} style={{fontSize:10,color:G4}}>· {x}</div>)}
-            </div>
-          )}
-
-          {programa.razonamiento && (
-            <div style={{fontSize:10,color:G4,fontStyle:'italic',padding:'7px 10px',background:G1,borderRadius:5,marginBottom:9,lineHeight:1.5}}>
-              {programa.razonamiento}
+          {(fusion.plan.educacion_paciente||[]).length>0 && (
+            <div style={{background:WH,borderRadius:6,padding:'8px 10px',marginBottom:9,border:`1px solid ${G2}`}}>
+              <div style={{fontSize:9,color:G3,fontWeight:700,textTransform:'uppercase',marginBottom:2}}>Para explicarle al paciente</div>
+              {fusion.plan.educacion_paciente.map((x,i)=><div key={i} style={{fontSize:10,color:G4}}>· {x}</div>)}
             </div>
           )}
 
           <div style={{display:'flex',gap:7}}>
-            <button onClick={()=>setPaso(1)} style={{...as.btnOutline,fontSize:10}}>← Volver al análisis</button>
-            <button onClick={construir} style={{...as.btnOutline,fontSize:10}}>↻ Reconstruir</button>
-            {/* El informe imprime el razonamiento ENTERO: hipótesis, criterios
-                con su umbral y cada ejercicio con su procedimiento. El PDF
-                viejo salía pobre porque la IA no producía nada más que una
-                lista de nombres. */}
-            <button onClick={()=>{
-              const html=informeRehabHTML({
-                paciente, evaluacion, analisis, criterios, programa,
-                evaluados:veredicto, marca, evaluador,
-              });
-              const w=window.open('','_blank');
-              if(!w){alert('El navegador bloqueó la ventana del informe. Habilitá las ventanas emergentes para este sitio.');return;}
-              w.document.write(html);w.document.close();
-            }} style={{...as.btnOutline,fontSize:10}}>🖨 Informe</button>
+            <button onClick={()=>setPaso(1)} style={{...as.btnOutline,fontSize:10}}>← Volver</button>
+            <button onClick={mejorar} style={{...as.btnOutline,fontSize:10}}>↻ Rehacer</button>
             <button
-              onClick={()=>onAplicar&&onAplicar({analisis,criterios,programa,chequeo})}
-              disabled={chequeo&&!chequeo.ok}
-              style={{...as.btn(chequeo&&!chequeo.ok?G3:GN),flex:1,justifyContent:'center',
-                cursor:chequeo&&!chequeo.ok?'not-allowed':'pointer'}}>
-              {chequeo&&!chequeo.ok?'Corregí los ejercicios inventados primero':'💾 Guardar el programa en el plan clínico'}
+              onClick={()=>{
+                // El análisis viaja con el plan para que el informe lo imprima.
+                onPlanMejorado && onPlanMejorado({
+                  ...fusion.plan,
+                  propuesta_ia:{ analisis, fusionado_el:new Date().toISOString(),
+                                 fases_mejoradas:fusion.cambios, descartados:fusion.fantasmas },
+                });
+                setShow(false);
+              }}
+              disabled={!fusion.cambios}
+              style={{...as.btn(fusion.cambios?GN:G3),flex:1,justifyContent:'center',
+                cursor:fusion.cambios?'pointer':'not-allowed'}}>
+              {fusion.cambios?'✓ Usar este plan mejorado':'No hay nada que aplicar'}
             </button>
           </div>
         </div>

@@ -156,7 +156,6 @@ etapa(5, 'interconexión: nada suelto')
   // construida y nunca enchufada, que es justo lo que el estándar apunta.
   const DEUDA = {
     PROMPT_INTERPRETACION: 'prompt de la capa interpretativa, escrito y nunca llamado — conectar o descartar (29/10/2026)',
-    brandHeaderHTML: 'encabezado unificado para los 6 PDFs; hoy cada uno arma el suyo — aplicar o descartar (29/10/2026)',
   }
   const bloquean = muertos.filter(h => !DEUDA[h.nombre])
   const enDeuda  = muertos.filter(h => DEUDA[h.nombre])

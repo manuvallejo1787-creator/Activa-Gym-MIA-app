@@ -16,6 +16,8 @@
 // y tratar los efectos en paralelo gasta sesiones sin resolver la causa.
 
 import { useState, useMemo, useEffect } from "react";
+import { AIRazonadorClinico } from "./AIActiva.jsx";
+import { informeRehabHTML } from "./pdfRehab.js";
 import { HORIZONTES, generarPlanClinico, DOSIS_FASE, PROT_SESION,
   generarSesionesPlan, sesionQueToca, dosisDeFase, evaluarEva, deltaEva,
   CONSULTAS_FASE, TERCIO_LABEL, tipoItemRehab } from "./planClinicoMotor.js";
@@ -51,6 +53,11 @@ const genId = (p) => p + '_' + Date.now().toString(36) + Math.random().toString(
 export default function PlanClinico({
   paciente, regionesList = [], evaluaciones = [],
   planes = [], savePlan, deletePlan, sesiones = [], onVolver, fs,
+  // Para el razonador clínico: la evaluación completa ya serializada y las
+  // reglas del centro. Antes esto vivía en la pantalla de registrar sesiones
+  // —que ni siquiera es una pestaña— y guardaba en una columna que ESTA
+  // pantalla no lee, así que el programa quedaba invisible (04/12/2026).
+  ultimaEval = null, resumenDeterminista = '', reglas = [],
 }) {
   const activo = planes.find(p => p.estado === 'activo') || null;
   const [editando, setEditando] = useState(null);
@@ -105,8 +112,28 @@ export default function PlanClinico({
           El plazo lo propone el tejido, no la preferencia. Un plan de 4
           semanas para una tendinopatía es un error con interfaz linda: la
           remodelación del colágeno no se acelera poniendo una fecha corta. */}
+      {/* El informe del plan activo: razonamiento, criterios con umbral y cada
+          ejercicio con su procedimiento. Va acá, junto al plan que ya existe,
+          que es cuando se imprime para el paciente. */}
+      {activo && (
+        <button onClick={() => {
+          const html = informeRehabHTML({
+            paciente, evaluacion: ultimaEval,
+            analisis: activo.propuesta_ia?.analisis || null,
+            criterios: [], programa: activo,
+            evaluador: ultimaEval?.evaluador || '',
+          });
+          const w = window.open('', '_blank');
+          if (!w) { alert('El navegador bloqueó la ventana del informe. Habilitá las ventanas emergentes para este sitio.'); return; }
+          w.document.write(html); w.document.close();
+        }} style={{ ...fs.btnG, fontSize: 11, marginBottom: 10 }}>
+          🖨 Informe del plan {activo.propuesta_ia?.analisis ? '(con el razonamiento clínico)' : ''}
+        </button>
+      )}
+
       <GeneradorHorizonte
         paciente={paciente} evaluaciones={evaluaciones} regionesList={regionesList}
+        ultimaEval={ultimaEval} resumenDeterminista={resumenDeterminista} reglas={reglas}
         onGenerado={async (plan) => { await savePlan(plan); }} fs={fs} />
 
       {!activo && (
@@ -607,7 +634,8 @@ const td = { border: `1px solid ${GL}`, padding: '4px 6px', fontSize: 11, textAl
 // ═══════════════════════════════════════════════════════════════════════════
 // GENERADOR POR HORIZONTE TEMPORAL
 // ═══════════════════════════════════════════════════════════════════════════
-function GeneradorHorizonte({ paciente, evaluaciones, regionesList, onGenerado, fs }) {
+function GeneradorHorizonte({ paciente, evaluaciones, regionesList, onGenerado, fs,
+  ultimaEval = null, resumenDeterminista = '', reglas = [] }) {
   const [abierto, setAbierto] = useState(false);
   const [horizonte, setHorizonte] = useState(null);   // null = el que sugiere el tejido
   const [semanas, setSemanas] = useState(null);
@@ -706,6 +734,24 @@ function GeneradorHorizonte({ paciente, evaluaciones, regionesList, onGenerado, 
       )}
 
       <button onClick={generar} style={{ ...fs.btnTL, fontSize: 12, width: '100%' }}>Generar</button>
+
+      {/* ── EL RAZONADOR CLÍNICO ───────────────────────────────────────────
+          Va ACÁ y no en otra pantalla: el plan ya está armado por el motor
+          —con su horizonte según el tejido, su reparto de fases y su tope de
+          sesiones— y antes de guardarlo la IA razona el caso y elige los
+          ejercicios de la biblioteca y los criterios con umbral. Lo que
+          devuelve se funde DENTRO de `fases_detalle`, que es lo que la grilla
+          de abajo ya dibuja y deja editar. */}
+      {res && (
+        <AIRazonadorClinico
+          plan={res.plan}
+          evaluacion={ultimaEval}
+          resumenDeterminista={resumenDeterminista}
+          regiones={(res.plan.fases_detalle || []).map(d => d.region)}
+          reglas={reglas}
+          onPlanMejorado={(mejorado) => setRes(r => ({ ...r, plan: mejorado }))}
+        />
+      )}
 
       {res && <ResultadoGenerado res={res} lbl={lbl} guardando={guardando}
         onAplicar={async () => {

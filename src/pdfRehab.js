@@ -25,7 +25,7 @@
 // Usa `brandHeaderHTML` y `footerHTML`, que estaban escritos y sin usar desde
 // el 29/10 como deuda marcada: los 6 PDFs armaban su propio encabezado.
 import { brandHeaderHTML, footerHTML, getPrintCSS } from "./printStyles.js";
-import { ejercicioDeBiblioteca, FASES_CLINICAS } from "./fisioRazonamiento.js";
+import { ejercicioDeBiblioteca, nombreDeEjercicio } from "./fisioRazonamiento.js";
 import { SEMAFORO_CARGA, EJES } from "./fisioCriterios.js";
 import { REGIONES } from "./rehabDB.js";
 
@@ -127,39 +127,38 @@ export function informeRehabHTML({
       </table>
     </div>`;
 
-  // ── El programa, fase por fase ──
+  // ── El programa, región por región y fase por fase ──
+  // Lee `fases_detalle`, que es la forma que produce el motor clínico y que
+  // la pantalla de planes ya dibuja. La primera versión leía una forma
+  // inventada por la IA que ninguna otra parte del sistema usaba: el informe
+  // salía vacío y nadie entendía por qué (04/12/2026).
   // Cada ejercicio sale con su PROCEDIMIENTO. Un nombre no alcanza para
   // ejecutarlo, y era la mitad de la queja sobre el PDF.
-  const fases = (programa?.fases || []).map(f => {
-    const faseInfo = FASES_CLINICAS.find(x => x.k === f.k);
-    return `
+  const fases = (programa?.fases_detalle || []).map(d => `
     <div style="border:1px solid #E0E0E0;border-left:4px solid ${nav};border-radius:6px;padding:10px 12px;margin-bottom:9px;page-break-inside:avoid">
-      <div style="display:flex;justify-content:space-between">
-        <div style="font-size:12px;font-weight:800">${esc(f.label)}</div>
-        <div style="font-size:9px;color:#777">semanas ${esc(f.semanas)} · ${esc(f.sesiones)} sesiones · ${esc(f.frecuencia)}</div>
-      </div>
-      <div style="font-size:10px;color:#555;margin:3px 0 6px">${esc(f.objetivo || faseInfo?.objetivo || '')}</div>
-      ${tablaCriterios(f.criterios_para_salir, 'Para salir de esta fase')}
-      ${(f.sesiones_detalle || []).map(s => `
-        <div style="background:#FAFAFA;border-radius:5px;padding:7px 9px;margin-bottom:5px">
-          <div style="font-size:10px;font-weight:800;margin-bottom:4px">Sesión ${esc(s.n)} — ${esc(s.titulo)}</div>
-          ${(s.bloques || []).map(b => `
-            <div style="margin-bottom:5px">
-              <div style="font-size:8px;color:${nav};font-weight:800;text-transform:uppercase;letter-spacing:.05em">${esc(b.tipo)}</div>
-              ${(b.ejercicios || []).map(e => {
-                const ex = ejercicioDeBiblioteca(e.id);
-                return `<div style="margin:3px 0 3px 6px">
-                  <div style="font-size:10px"><strong>${esc(ex ? ex.nombre : `⚠ ${e.id} — no está en la biblioteca`)}</strong>
-                    <span style="color:${nav};font-weight:700"> · ${esc(e.param || ex?.param || '')}</span></div>
-                  ${ex?.desc ? `<div style="font-size:9px;color:#666;line-height:1.45">${esc(ex.desc)}</div>` : ''}
-                  ${e.nota ? `<div style="font-size:9px;color:#1D4ED8">Para este paciente: ${esc(e.nota)}</div>` : ''}
-                </div>`;
-              }).join('')}
-            </div>`).join('')}
-          ${s.vigilar ? `<div style="font-size:9px;color:#D97706;margin-top:3px"><strong>Vigilar:</strong> ${esc(s.vigilar)}</div>` : ''}
+      <div style="font-size:12px;font-weight:800">${esc(REGIONES[d.region]?.label || d.region)}${d.tejido ? ` · ${esc(d.tejido)}` : ''}</div>
+      ${d.objetivo ? `<div style="font-size:10px;color:#555;margin:2px 0 6px">Objetivo: ${esc(d.objetivo)}</div>` : ''}
+      ${(d.fases || []).map(f => `
+        <div style="background:#FAFAFA;border-radius:5px;padding:8px 10px;margin-bottom:6px">
+          <div style="display:flex;justify-content:space-between">
+            <strong style="font-size:11px">${esc(f.label || f.fase)}</strong>
+            <span style="font-size:9px;color:#777">semanas ${esc(f.semanaDesde)}–${esc(f.semanaHasta)} (${esc(f.semanas)} sem)</span>
+          </div>
+          ${f.objetivo ? `<div style="font-size:10px;color:#555;margin-top:2px">${esc(f.objetivo)}</div>` : ''}
+          ${f.porque ? `<div style="font-size:9px;color:#1D4ED8;font-style:italic;margin-top:2px">${esc(f.porque)}</div>` : ''}
+          ${(f.ejercicios || []).map(e => {
+            const ex = ejercicioDeBiblioteca(e.id);
+            return `<div style="margin:4px 0 4px 6px">
+              <div style="font-size:10px"><strong>${esc(ex ? ex.nombre : (e.nombre || nombreDeEjercicio(e.id)))}</strong>
+                ${e.param ? `<span style="color:${nav};font-weight:700"> · ${esc(e.param)}</span>` : ''}</div>
+              ${ex?.desc ? `<div style="font-size:9px;color:#666;line-height:1.45">${esc(ex.desc)}</div>` : ''}
+              ${e.notas ? `<div style="font-size:9px;color:#1D4ED8">Para este paciente: ${esc(e.notas)}</div>` : ''}
+            </div>`;
+          }).join('')}
+          ${tablaCriterios((f.criterios || []).filter(c => c && typeof c === 'object' && c.umbral !== undefined), 'Para salir de esta fase')}
+          ${(f.criterios_texto || []).length ? `<div style="font-size:9px;color:#777;margin-top:3px"><em>Criterios del protocolo: ${esc(f.criterios_texto.join(' · '))}</em></div>` : ''}
         </div>`).join('')}
-    </div>`;
-  }).join('');
+    </div>`).join('');
 
   const semaforo = `
     <table style="width:100%;font-size:9px;border-collapse:collapse">
@@ -192,9 +191,9 @@ ${brandHeaderHTML({
 
 ${programa?.titulo ? `<div style="margin:10px 0">
   <div style="font-size:16px;font-weight:800;color:${nav}">${esc(programa.titulo)}</div>
-  ${programa.objetivo_global ? `<div style="font-size:11px;color:#444;margin-top:4px;line-height:1.5">${esc(programa.objetivo_global)}</div>` : ''}
+  ${programa.objetivo_general ? `<div style="font-size:11px;color:#444;margin-top:4px;line-height:1.5">${esc(programa.objetivo_general)}</div>` : ''}
   <div style="font-size:10px;color:#777;margin-top:5px">
-    ${esc(programa.semanas_total || '?')} semanas · ${esc(programa.sesiones_total || '?')} sesiones
+    ${esc(programa.semanas || '?')} semanas · ${esc(programa.sesiones_presupuestadas || '?')} sesiones
     ${evaluacion?.fecha ? ` · sobre la evaluación del ${esc(evaluacion.fecha)}` : ''}
   </div>
 </div>` : ''}
@@ -206,8 +205,7 @@ ${seccion('Hipótesis de trabajo, en orden de probabilidad', hipotesis)}
 ${fase0}
 ${tablaCriterios(criterios, 'Criterios de avance de fase definidos para este caso')}
 ${seccion('El programa', fases)}
-${(programa?.progresion || []).length ? seccion('Progresión de carga del programa',
-  `<div style="font-size:10px;color:#555;line-height:1.8">${esc(programa.progresion.join('  →  '))}</div>`) : ''}
+
 ${seccion('Semáforo de carga durante la sesión', semaforo)}
 ${programa?.dosis_fuera_de_sesion ? seccion('Fuera de la sesión',
   `<div style="font-size:10px;color:#555;line-height:1.55">${esc(programa.dosis_fuera_de_sesion)}</div>`) : ''}
@@ -218,8 +216,8 @@ ${(analisis?.faltantes_evaluacion || []).length ? seccion('Falta medir',
 ${(programa?.faltan_en_biblioteca || []).length ? seccion('Ejercicios que faltan en la biblioteca',
   `<div style="font-size:9px;color:#777;margin-bottom:4px">El programa no los incluye. Agregalos a la biblioteca y reconstruilo si los querés usar.</div>` +
   programa.faltan_en_biblioteca.map(x => `<div style="font-size:10px">· <strong>${esc(x.nombre)}</strong> — ${esc(x.para_que)}</div>`).join('')) : ''}
-${programa?.razonamiento ? seccion('Por qué este programa',
-  `<div style="font-size:10px;color:#555;font-style:italic;line-height:1.55">${esc(programa.razonamiento)}</div>`) : ''}
+${programa?.notas ? seccion('Por qué este programa',
+  `<div style="font-size:10px;color:#555;font-style:italic;line-height:1.55">${esc(programa.notas)}</div>`) : ''}
 
 ${analisis?.advertencia ? `<div style="font-size:9px;color:#666;font-style:italic;background:#F4F4F4;border-radius:5px;padding:7px 10px;margin:10px 0">
   ${esc(analisis.advertencia)}
