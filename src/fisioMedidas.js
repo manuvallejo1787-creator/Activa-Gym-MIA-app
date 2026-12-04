@@ -223,6 +223,15 @@ export const resumenClinicoMultiRegion=(pac,ev)=>{
   L.push(`Motivo: ${ev.motivo||'—'}`);
   L.push(`Evolución: ${ev.evolucion||'—'} · Antecedentes: ${ev.antecedentes||'—'}`);
   L.push(`Objetivo del paciente: ${ev.objetivo||'—'}`);
+  // ── CONTEXTO DE EXPOSICIÓN ───────────────────────────────────────────────
+  // Faltaba hasta el 04/12/2026 y es un hueco grave: la ocupación llegaba al
+  // constructor del plan pero NO al razonador, que es donde más pesa. Si
+  // alguien cocina y cose ocho horas, eso explica la carga repetitiva del
+  // miembro superior y cambia la hipótesis, no solo la última fase. Rehabilitar
+  // una hora contra ocho horas de la misma exposición es perder.
+  L.push(`Ocupación: ${ev.ocupacion||'no registrada'} · Deporte/actividad: ${ev.deporte||'no registrado'}`);
+  if(ev.historialLesional)L.push(`Historial lesional: ${ev.historialLesional}`);
+  if(ev.medicacion)L.push(`Medicación: ${ev.medicacion}`);
   L.push(`DOLOR: EVA reposo ${ev.eva_reposo||'—'}/10 · EVA movimiento ${ev.eva_movimiento||'—'}/10`);
   const rf=Object.entries(ev.redFlags||{}).filter(([,v])=>v).map(([k])=>k);
   L.push(`BANDERAS ROJAS: ${rf.length?rf.join(', '):'ninguna marcada'}`);
@@ -264,7 +273,41 @@ export const resumenClinicoMultiRegion=(pac,ev)=>{
   const fms=calcFMSTotal(ev.fms);
   L.push(`FMS: ${fms>0?`${fms}/21`:'sin medir'}`);
   const a=ev.antrop||{};
+  const din = ev.dinamometria || {};
   L.push(`ANTROPOMETRÍA: ${a.peso?`peso ${a.peso} kg`:'peso sin registrar'}${a.talla?`, talla ${a.talla} cm`:''}${a.imc?`, IMC ${a.imc}`:''}`);
+
+  // ── DINAMOMETRÍA ─────────────────────────────────────────────────────────
+  // El déficit se calcula acá y no se deja para que lo haga la IA: dividir dos
+  // números es exactamente donde un modelo se equivoca y nadie lo nota. Además
+  // es el dato que sostiene el criterio "≥90% del lado sano", y sin verlo la
+  // IA proponía ese umbral a ciegas.
+  {
+    const d=parseFloat(din.d), i=parseFloat(din.i);
+    if(!isNaN(d)&&!isNaN(i)&&d>0&&i>0){
+      const debil=Math.min(d,i), fuerte=Math.max(d,i);
+      const pct=Math.round(debil/fuerte*100);
+      L.push(`DINAMOMETRÍA DE PRENSIÓN: derecha ${d} kg · izquierda ${i} kg — el lado débil está al ${pct}% del fuerte${pct<90?` (déficit de ${100-pct} puntos)`:' (simetría dentro de lo esperable)'}`);
+    } else L.push('DINAMOMETRÍA DE PRENSIÓN: sin medir');
+  }
+
+  // ── ESCALAS FUNCIONALES ──────────────────────────────────────────────────
+  // Con su DIRECCIÓN escrita: en DASH y ODI más alto es PEOR, en LEFS y KOOS
+  // más alto es MEJOR. Sin eso, un criterio puede terminar pidiendo lo
+  // contrario de lo que se busca.
+  {
+    const E=[];
+    const num=(x)=>{const v=parseFloat(x);return isNaN(v)?null:v;};
+    if(num(ev.dash_score)!=null)E.push(`DASH ${num(ev.dash_score)}/100 (más alto = más discapacidad)`);
+    if(Array.isArray(ev.odi)&&ev.odi.some(x=>x)){
+      const t=ev.odi.reduce((a,b)=>a+(num(b)||0),0);
+      E.push(`ODI ${Math.round(t/50*100)}% de discapacidad (más alto = peor)`);
+    }
+    if(num(ev.lefs_score)!=null)E.push(`LEFS ${num(ev.lefs_score)}/80 (más alto = mejor)`);
+    ['sintomas','dolor','avd','sport','qol'].forEach(k=>{
+      const v=num(ev['koos_'+k]); if(v!=null)E.push(`KOOS ${k} ${v}/100 (más alto = mejor)`);
+    });
+    L.push(`ESCALAS FUNCIONALES: ${E.length?E.join(' · '):'ninguna registrada'}`);
+  }
   L.push('');
   L.push(`DIAGNÓSTICO FISIOTERAPÉUTICO: ${ev.diagnosticoPT||'no registrado'}`);
   L.push(`HIPÓTESIS: ${ev.hipotesis||'no registrada'}`);

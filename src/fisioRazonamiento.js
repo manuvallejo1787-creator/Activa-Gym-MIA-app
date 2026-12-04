@@ -250,7 +250,15 @@ contrario de lo que buscás:
   ${Object.entries(DIRECCION_ESCALA).map(([k, v]) => `${k}: ${v}`).join(' · ')}
 
 Entre 2 y 6 criterios. Cada uno con umbral real: un criterio sin umbral no se
-puede exigir y el sistema lo marca como pendiente para siempre.`;
+puede exigir y el sistema lo marca como pendiente para siempre.
+
+EL UMBRAL SE PONE MIRANDO EL VALOR DE HOY, que está en el bloque de hechos.
+Si la prensión del lado afectado está al 67% del sano, pedir ≥90% para salir
+de la PRIMERA fase es poner una meta de alta como si fuera un escalón: nadie
+la cumple y el paciente queda trabado. Escaloná: el umbral de cada fase tiene
+que ser alcanzable desde donde la persona está hoy, y el de la última fase es
+el del alta. Si la métrica figura como "sin medir", no inventes un umbral
+sobre ella: pedí la medición en "faltantes_evaluacion".`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

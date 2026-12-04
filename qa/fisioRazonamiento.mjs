@@ -133,6 +133,12 @@ console.log('\n3. EL PROMPT DE ANÁLISIS — pide razonamiento, no una lista de 
   ok(/dash: más alto = peor/.test(p) && /lefs: más alto = mejor/.test(p),
     'y la dirección de cada escala, porque con el operador invertido el criterio pide lo contrario de lo que se busca');
   ok(/Entre 2 y 6 criterios/.test(p), 'y acota la cantidad de criterios');
+  ok(/EL UMBRAL SE PONE MIRANDO EL VALOR DE HOY/.test(plano(p)),
+    'EL CIERRE DEL CÍRCULO: ahora que la IA VE la dinamometría y las escalas, tiene que usar el valor de hoy para poner el umbral');
+  ok(/pedir ≥90% para salir de la PRIMERA fase es poner una meta de alta como si fuera un escalón/.test(plano(p)),
+    'con el ejemplo de por qué: un umbral de alta en la primera fase deja al paciente trabado y nadie entiende por qué');
+  ok(/Si la métrica figura como "sin medir", no inventes un umbral/.test(plano(p)),
+    'y si el dato no está, pide la medición en lugar de inventar el umbral');
 }
 
 console.log('\n4. EL PASO 2 — ENRIQUECE EL PLAN DEL MOTOR, NO LO REHACE');
