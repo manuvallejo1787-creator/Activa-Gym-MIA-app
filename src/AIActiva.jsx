@@ -2,7 +2,7 @@
 // Usa la API de Anthropic directamente desde el navegador
 // Contexto: Manu Vallejo, entrenador y fisioterapeuta, Colonia del Sacramento, Uruguay
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { PERIODIZACIONES, periodizacionesPorFase } from "./planificacion.js";
 import { armarPromptSesion } from "./promptSesion.js";
 
@@ -105,16 +105,38 @@ const as = {
 };
 
 // ─── SPINNER ─────────────────────────────────────────────────────────────────
-const Spinner = ({ msg = "Generando..." }) => (
-  <div style={{ display:"flex", alignItems:"center", gap:10, padding:"12px", background:AI_LIGHT, borderRadius:7, border:`1px solid ${AI_BORDER}` }}>
-    <div style={{ width:20, height:20, border:`3px solid ${AI_BORDER}`, borderTopColor:AI, borderRadius:"50%", animation:"spin 0.8s linear infinite", flexShrink:0 }}/>
-    <div>
-      <div style={{ fontSize:12, fontWeight:700, color:AI }}>🤖 IA generando...</div>
-      <div style={{ fontSize:10, color:G3 }}>{msg}</div>
+// EL CONTADOR NO ES ADORNO (04/12/2026)
+// Manu reportó dos veces que "la IA no responde". Las dos veces estaba
+// respondiendo: una a los 87 segundos y otra a los 95. Una rueda que gira sin
+// un número al lado no distingue "está pensando" de "se colgó", y dar por
+// muerto algo que no da señales en minuto y medio es la conclusión correcta.
+// El segundero que avanza es la prueba de vida: mientras el número sube, está
+// trabajando. Y pasado el tiempo esperable, lo dice en lugar de callarse.
+const Spinner = ({ msg = "Generando...", esperado = 60 }) => {
+  const [seg, setSeg] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSeg(s => s + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const tarde = seg > esperado;
+  return (
+    <div style={{ display:"flex", alignItems:"center", gap:10, padding:"12px", background:AI_LIGHT, borderRadius:7, border:`1px solid ${AI_BORDER}` }}>
+      <div style={{ width:20, height:20, border:`3px solid ${AI_BORDER}`, borderTopColor:AI, borderRadius:"50%", animation:"spin 0.8s linear infinite", flexShrink:0 }}/>
+      <div style={{ flex:1 }}>
+        <div style={{ fontSize:12, fontWeight:700, color:AI }}>
+          🤖 IA razonando... <span style={{ fontVariantNumeric:'tabular-nums' }}>{seg}s</span>
+        </div>
+        <div style={{ fontSize:10, color:G3 }}>{msg}</div>
+        <div style={{ fontSize:10, color: tarde ? AM : G3, marginTop:2 }}>
+          {tarde
+            ? `Está tardando más de lo habitual (${esperado}s). Sigue trabajando: no cierres la pantalla.`
+            : `Suele tardar alrededor de ${esperado} segundos.`}
+        </div>
+      </div>
+      <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
     </div>
-    <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-  </div>
-);
+  );
+};
 
 // ─── MÓDULO 1: GENERADOR DE SESIONES DE ENTRENAMIENTO ───────────────────────
 export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, exs, historial = [], reglas = [], ejecucion = [], clinico = [], onApply }) {
@@ -180,7 +202,7 @@ export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, 
           ✨ Generar sesión para {cliente?.nombre}
         </button>
       )}
-      {loading&&<Spinner msg="Analizando perfil y generando sesión personalizada..."/>}
+      {loading&&<Spinner msg="Analizando perfil y generando sesión personalizada..." esperado={40}/>}
       {error&&<div style={{background:'#FEF2F2',border:'1px solid #FCA5A5',borderRadius:6,padding:'8px 10px',fontSize:11,color:'#DC2626'}}><strong>Error:</strong> {error}<br/><button onClick={generar} style={{...as.btn(R),marginTop:5,fontSize:10}}>Reintentar</button></div>}
       {result&&(
         <div>
@@ -354,13 +376,7 @@ export function AIRazonadorClinico({
             ? 'Interpretando hallazgos y rankeando hipótesis...'
             : progreso
               ? `Región ${progreso.i} de ${progreso.de}${progreso.region?` · ${progreso.region}`:''} — eligiendo ejercicios y midiendo criterios...`
-              : 'Preparando...'}/>
-          {/* Decir cuánto tarda es la diferencia entre "está pensando" y "se
-              colgó". Sin este cartel, Manu dio por muerta una llamada que
-              estaba funcionando bien: 87 segundos de rueda sin texto. */}
-          <div style={{fontSize:10,color:G4,textAlign:'center',marginTop:5}}>
-            El razonamiento clínico tarda entre 30 y 90 segundos por región. No cierres esta pantalla.
-          </div>
+              : 'Preparando...'} esperado={paso===1?60:40}/>
         </div>
       )}
 
@@ -692,7 +708,7 @@ REGLAS DEL FORMATO (si no se cumplen, el plan no se puede aplicar):
           ✨ Generar {diasTarget} días de menús
         </button>
       )}
-      {loading&&<Spinner msg={`Generando ${diasTarget} días de menús personalizados...`}/>}
+      {loading&&<Spinner msg={`Generando ${diasTarget} días de menús personalizados...`} esperado={60}/>}
       {error&&<div style={{background:'#FEF2F2',border:'1px solid #FCA5A5',borderRadius:6,padding:'8px 10px',fontSize:11,color:'#DC2626'}}><strong>Error:</strong> {error}<br/><button onClick={generar} style={{...as.btn(R),marginTop:5,fontSize:10}}>Reintentar</button></div>}
       {result&&(
         <div>
@@ -861,7 +877,7 @@ INSTRUCCIONES CRÍTICAS:
         <div style={{fontSize:13,fontWeight:800,color:AI}}>🤖 Análisis IA de la evaluación</div>
         <button onClick={()=>{setShow(false);setResult(null);setError(null);}} style={as.btnOutline}>✕</button>
       </div>
-      {loading&&<Spinner msg="Analizando evaluación y sugiriendo ubicación metodológica..."/>}
+      {loading&&<Spinner msg="Analizando evaluación y sugiriendo ubicación metodológica..." esperado={95}/>}
       {error&&<div style={{background:'#FEF2F2',border:'1px solid #FCA5A5',borderRadius:6,padding:'8px 10px',fontSize:11,color:'#DC2626'}}><strong>Error:</strong> {error}<br/><button onClick={generar} style={{...as.btn(R),marginTop:5,fontSize:10}}>Reintentar</button></div>}
       {result&&(
         <div>
