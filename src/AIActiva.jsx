@@ -87,9 +87,10 @@ async function callClaude(userPrompt, maxTokens = 2000, tarea = null, topeSeg = 
 // viven afuera para que se puedan probar sin montar React: los arneses
 // qa/fisioCriterios.mjs y qa/fisioRazonamiento.mjs los ejercitan directo.
 import { promptAnalisisClinico, promptEnriquecerPlan,
-         fusionarPlanConIA, validarPropuesta, validarProtocoloClaro } from "./fisioRazonamiento.js";
+         fusionarPlanConIA, validarPropuesta, validarProtocoloClaro,
+         planDesdePropuesta } from "./fisioRazonamiento.js";
 import { DOSIS_FASE } from "./planClinicoMotor.js";
-import { resolverTodasLasRegiones } from "./evaluacion.js";
+import { resolverTodasLasRegiones, listaParaRazonar } from "./evaluacion.js";
 
 // ─── COLORES / ESTILOS ────────────────────────────────────────────────────────
 const AI = "#6D28D9";  // violeta IA
@@ -968,6 +969,184 @@ INSTRUCCIONES CRÍTICAS:
             <button onClick={()=>{onApply(result);}} style={{...as.btn(GN),flex:2}}>✅ Aplicar sugerencias</button>
             <button onClick={generar} style={{...as.btnOutline,flex:1}}>🔄 Regenerar</button>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// RAZONADOR DESDE LA EVALUACIÓN — ANÁLISIS, PROPUESTA Y PLAN
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu, 08/12: "pulso el botón verde de aplicar sugerencias pero no deriva a
+// nada. Queda todo ahí."
+//
+// LO QUE HABÍA ANTES EN ESTE LUGAR
+// `AIAnalisisEvaluacion tipo="fisio"`: el análisis del GIMNASIO con un bloque
+// de contexto fisio encima. Le pedía a la IA una fase entre RESTAURA, ACTIVA,
+// POTENCIA y RINDE —las comerciales— como si fueran fases clínicas. Era el
+// último sobreviviente del error que sacamos de todo el resto del sistema.
+//
+// Y su botón "Aplicar sugerencias" leía `ai.fase_sugerida`, un campo que el
+// análisis clínico nunca devolvió, y escribía sobre `paciente.evaluaciones`,
+// un array que dejó de existir cuando las evaluaciones pasaron a su tabla. Dos
+// motivos independientes para no hacer absolutamente nada, en silencio.
+//
+// LO QUE HACE AHORA
+// Corre el razonador de verdad —análisis Y propuesta de plan, por región—,
+// pasa la propuesta por la aduana, y al aplicar CREA EL PLAN con sus fases,
+// objetivos y criterios. De ahí en adelante el constructor le agrega los
+// ejercicios encima, sin reescribir nada.
+export function AIRazonadorEvaluacion({ evaluacion, paciente, resumenDeterminista = '',
+                                        reglas = [], historial = [], onPlanCreado }) {
+  const [loading, setLoading] = useState(false);
+  const [error, setError]     = useState(null);
+  const [analisis, setAnalisis] = useState(null);
+  const [validacion, setValidacion] = useState(null);
+  const [aplicando, setAplicando] = useState(false);
+  const [aviso, setAviso] = useState(null);
+
+  const porRegion = resolverTodasLasRegiones(evaluacion || {});
+  const regs = porRegion.map(r => r.region);
+  const listo = listaParaRazonar(evaluacion || {});
+
+  const analizar = async () => {
+    setLoading(true); setError(null); setAnalisis(null); setValidacion(null); setAviso(null);
+    try {
+      const data = await callClaude(promptAnalisisClinico({
+        resumenDeterminista, regiones: regs,
+        testsEsp: evaluacion?.testsEsp || {},
+        porRegion, historial, ctxReglasTexto: ctxReglas(reglas, 'rehab'),
+      }), 8000, 'razonamiento_clinico', 180);
+      const v = validarPropuesta(data, porRegion);
+      setAnalisis(data); setValidacion(v);
+    } catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  };
+
+  const aplicar = async () => {
+    setAplicando(true); setAviso(null);
+    try {
+      const { plan, problemas } = planDesdePropuesta({
+        analisis, validacion, evaluacion, porRegion,
+        pacienteId: paciente?.id,
+        nombre: `Plan clínico · ${(evaluacion?.fecha || '').slice(0, 10) || 'hoy'}`,
+      });
+      if (!plan) { setAviso({ ok: false, texto: problemas.join(' ') }); return; }
+      await onPlanCreado(plan);
+      setAviso({ ok: true, texto: `Plan creado con ${plan.fases_detalle.length} región(es) y ${plan.semanas} semanas. Está en la pestaña del plan clínico, listo para agregarle los ejercicios.` });
+    } catch (e) { setAviso({ ok: false, texto: e.message || 'No se pudo crear el plan.' }); }
+    finally { setAplicando(false); }
+  };
+
+  const C = { caja:{border:'1px solid #E5E7EB',borderRadius:9,padding:'12px 14px',marginBottom:10},
+              h:{fontSize:11,fontWeight:800,textTransform:'uppercase',letterSpacing:'.05em',color:'#6B7280',marginBottom:7},
+              p:{fontSize:10.5,lineHeight:1.55,color:'#374151'} };
+
+  const prop = analisis?.propuesta_plan;
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {!listo.lista && (
+        <div style={{...C.caja, background:'#FFFBEB', borderColor:'#FCD34D'}}>
+          <div style={{fontSize:10.5,color:'#92400E',lineHeight:1.5}}>
+            Para razonar sobre esta evaluación falta: <strong>{listo.faltan.join(' · ')}</strong>.
+          </div>
+        </div>
+      )}
+
+      <button onClick={analizar} disabled={loading || !listo.lista}
+        style={{ background:'#7C3AED', color:'#fff', border:'none', borderRadius:8,
+                 padding:'9px 14px', fontSize:11, fontWeight:700,
+                 opacity:(loading||!listo.lista)?0.5:1, cursor:(loading||!listo.lista)?'not-allowed':'pointer' }}>
+        {loading ? 'Razonando…' : '🧠 Analizar y proponer plan'}
+      </button>
+
+      {error && <div style={{...C.caja, background:'#FEF2F2', borderColor:'#FCA5A5', marginTop:9}}>
+        <div style={{fontSize:10.5,color:'#991B1B',lineHeight:1.5}}>{error}</div></div>}
+
+      {analisis && (
+        <div style={{ marginTop: 10 }}>
+          {analisis.lectura_global && (
+            <div style={C.caja}><div style={C.h}>Lectura del caso</div>
+              <div style={C.p}>{analisis.lectura_global}</div></div>)}
+
+          {analisis.no_dejar_pasar?.length > 0 && (
+            <div style={{...C.caja, background:'#FEF2F2', borderColor:'#FCA5A5'}}>
+              <div style={{...C.h, color:'#991B1B'}}>No dejar pasar</div>
+              {analisis.no_dejar_pasar.map((x,i)=>(
+                <div key={i} style={{...C.p, color:'#991B1B'}}>• {typeof x==='string'?x:x.que}</div>))}
+            </div>)}
+
+          {analisis.hipotesis?.length > 0 && (
+            <div style={C.caja}><div style={C.h}>Hipótesis, en orden</div>
+              {analisis.hipotesis.map((h,i)=>(
+                <div key={i} style={{marginBottom:7}}>
+                  <div style={{fontSize:11,fontWeight:700}}>{i+1}. {h.hipotesis || h.que}
+                    {h.region && <span style={{color:'#6B7280',fontWeight:400}}> · {h.region}</span>}</div>
+                  {h.a_favor && <div style={{...C.p,color:'#15803D'}}>A favor: {Array.isArray(h.a_favor)?h.a_favor.join(' · '):h.a_favor}</div>}
+                  {h.en_contra && <div style={{...C.p,color:'#B45309'}}>En contra: {Array.isArray(h.en_contra)?h.en_contra.join(' · '):h.en_contra}</div>}
+                  {h.que_falta && <div style={{...C.p,color:'#6B7280'}}>Falta: {Array.isArray(h.que_falta)?h.que_falta.join(' · '):h.que_falta}</div>}
+                </div>))}
+            </div>)}
+
+          {prop?.regiones?.length > 0 && (
+            <div style={{...C.caja, borderColor:'#0F766E', background:'#F0FDFA'}}>
+              <div style={{...C.h, color:'#0F766E'}}>Propuesta de plan</div>
+              {prop.regiones.map(r=>(
+                <div key={r.region} style={{marginBottom:9}}>
+                  <div style={{fontSize:11,fontWeight:800}}>{r.region}</div>
+                  {(r.fases||[]).map((f,i)=>(
+                    <div key={i} style={{...C.p, marginLeft:8}}>
+                      <strong>{f.fase}</strong> · {f.semanas_estimadas} sem — {f.objetivo}
+                      <div style={{fontSize:9.5,color:'#6B7280'}}>
+                        {(f.criterios||[]).length} criterio(s) de avance
+                        {(f.no_hacer||[]).length>0 && ` · no hacer: ${f.no_hacer.join(', ')}`}
+                      </div>
+                    </div>))}
+                </div>))}
+              {prop.duracion_total_semanas && (
+                <div style={{...C.p, color:'#0F766E', fontWeight:700}}>
+                  Duración total estimada: {prop.duracion_total_semanas} semanas</div>)}
+            </div>)}
+
+          {/* LA ADUANA, A LA VISTA. Si la propuesta no sirve, se dice acá y el
+              botón no se habilita: un plan mal formado cuesta más que ninguno. */}
+          {validacion?.problemas?.length > 0 && (
+            <div style={{...C.caja, background:'#FEF2F2', borderColor:'#FCA5A5'}}>
+              <div style={{...C.h, color:'#991B1B'}}>La propuesta no se puede aplicar</div>
+              {validacion.problemas.map((p,i)=>(
+                <div key={i} style={{...C.p, color:'#991B1B'}}>• {p}</div>))}
+            </div>)}
+          {validacion?.avisos?.length > 0 && (
+            <div style={{...C.caja, background:'#FFFBEB', borderColor:'#FCD34D'}}>
+              <div style={{...C.h, color:'#92400E'}}>Para mirar</div>
+              {validacion.avisos.map((a,i)=>(
+                <div key={i} style={{...C.p, color:'#92400E'}}>• {a}</div>))}
+            </div>)}
+
+          {analisis.faltantes_evaluacion?.length > 0 && (
+            <div style={C.caja}><div style={C.h}>Qué le falta a la evaluación</div>
+              {analisis.faltantes_evaluacion.map((f,i)=>(
+                <div key={i} style={C.p}>• {typeof f==='string'?f:(f.que||f.falta)}</div>))}
+            </div>)}
+
+          {aviso && (
+            <div style={{...C.caja, background:aviso.ok?'#F0FDF4':'#FEF2F2',
+                         borderColor:aviso.ok?'#86EFAC':'#FCA5A5'}}>
+              <div style={{...C.p, color:aviso.ok?'#15803D':'#991B1B'}}>{aviso.texto}</div></div>)}
+
+          <button onClick={aplicar} disabled={aplicando || !validacion?.ok || !prop}
+            style={{ background:'#15803D', color:'#fff', border:'none', borderRadius:8,
+                     padding:'10px 16px', fontSize:11.5, fontWeight:700, width:'100%',
+                     opacity:(aplicando||!validacion?.ok||!prop)?0.45:1,
+                     cursor:(aplicando||!validacion?.ok||!prop)?'not-allowed':'pointer' }}>
+            {aplicando ? 'Creando el plan…' : '✅ Aplicar: crear el plan clínico'}
+          </button>
+          {!validacion?.ok && prop && (
+            <div style={{fontSize:9.5,color:'#6B7280',marginTop:5,lineHeight:1.45}}>
+              Resolvé lo de arriba y volvé a analizar. Un plan mal formado cuesta más que ninguno.
+            </div>)}
         </div>
       )}
     </div>

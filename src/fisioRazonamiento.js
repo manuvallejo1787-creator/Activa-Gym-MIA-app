@@ -556,6 +556,101 @@ export function reevaluacionDeFase(validacion, region, fase) {
   return medicionesQuePide(criteriosDeFase(validacion, region, fase));
 }
 
+// ─── DE LA PROPUESTA AL PLAN — EL ESLABÓN QUE FALTABA ─────────────────────
+// Manu, 08/12: "pulso el botón verde de aplicar sugerencias pero no deriva a
+// nada. Queda todo ahí."
+//
+// Tenía razón, y la causa era de fondo: el razonador producía una propuesta y
+// NADIE la convertía en un plan. El botón de aplicar apuntaba a un campo
+// (`fase_sugerida`) que el análisis clínico nunca devolvió — venía copiado del
+// flujo del gimnasio, donde ese campo sí existe y es una fase COMERCIAL.
+//
+// Esta función es la derivación: toma la propuesta ya validada y devuelve un
+// plan listo para guardar, con sus fases, objetivos y criterios en su lugar.
+// Los ejercicios NO los pone: eso es el paso 3, y se agrega encima sin
+// reescribir nada de esto.
+//
+// Es pura a propósito: recibe datos y devuelve datos. Así se puede probar sin
+// navegador, que es lo que faltó la primera vez.
+export function planDesdePropuesta({
+  analisis, validacion, evaluacion = {}, porRegion = [],
+  pacienteId = null, fechaInicio = null, nombre = '',
+} = {}) {
+  const prop = analisis?.propuesta_plan;
+  if (!prop || !Array.isArray(prop.regiones) || !prop.regiones.length) {
+    return { plan: null, problemas: ['El análisis no trajo una propuesta de plan que aplicar.'] };
+  }
+  if (validacion && !validacion.ok) {
+    return { plan: null, problemas: validacion.problemas };
+  }
+
+  const inicio = fechaInicio || new Date().toISOString().slice(0, 10);
+  const criteriosDe = (region, fase) =>
+    (validacion?.criterios || []).filter(c => c.region === region && c.fase === fase);
+
+  let semanasTotales = 0;
+
+  const fases_detalle = prop.regiones.map(reg => {
+    const ctx = porRegion.find(r => r.region === reg.region) || {};
+    // Las semanas se acumulan POR REGIÓN: cada región tiene su propio reloj,
+    // porque cada una tiene su tejido y su tiempo de curación.
+    let semana = 1;
+    const fases = (reg.fases || []).map(f => {
+      const dur = Math.max(1, Number(f.semanas_estimadas) || 4);
+      const bloque = {
+        fase: f.fase,
+        label: ESTRATEGIA[f.fase]?.label || f.fase,
+        objetivo: f.objetivo || '',
+        semanaDesde: semana,
+        semanaHasta: semana + dur - 1,
+        criterios: criteriosDe(reg.region, f.fase),
+        no_hacer: Array.isArray(f.no_hacer) ? f.no_hacer : [],
+        // Los ejercicios los pone el paso 3. Queda la lista vacía para que la
+        // pantalla no tenga que preguntarse si el campo existe.
+        ejercicios: [],
+      };
+      semana += dur;
+      return bloque;
+    });
+    semanasTotales = Math.max(semanasTotales, semana - 1);
+
+    return {
+      region: reg.region,
+      // El tejido es el de ESA región, no el del plan. Era el error del plan
+      // de Natalia: un solo tejido copiado en los cuatro bloques.
+      tejido: ctx.tejido || '',
+      rangoLesion: ctx.rango || null,
+      faseTejido: ctx.faseTejido || null,
+      faseInicial: reg.fase_partida || fases[0]?.fase || null,
+      // Si el razonador se apartó de la estrategia que regía, el motivo viaja
+      // con el plan: tiene que quedar escrito por qué.
+      motivoDesacople: reg.coincide_con_la_estrategia_que_rige === false
+        ? (reg.por_que_me_aparto || '') : '',
+      objetivo: fases[0]?.objetivo || '',
+      evaluacionId: evaluacion?.id || null,
+      fechaEval: evaluacion?.fecha || null,
+      fases,
+    };
+  });
+
+  const plan = {
+    id: `plan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    paciente_id: pacienteId,
+    nombre: nombre || `Plan clínico · ${new Date(inicio).toLocaleDateString('es-UY')}`,
+    fecha_inicio: inicio,
+    semanas: Number(prop.duracion_total_semanas) || semanasTotales || 12,
+    regiones: prop.regiones.map(r => r.region),
+    fases_detalle,
+    objetivo_general: evaluacion?.objetivo || prop.orden_de_prioridad || '',
+    estado: 'activo',
+    // El análisis entero queda guardado AL LADO del plan, no en lugar de él:
+    // el informe lo imprime y la pantalla lo puede volver a mostrar.
+    propuesta_ia: { analisis, generado: new Date().toISOString() },
+  };
+
+  return { plan, problemas: [] };
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // PASO 2 — ENRIQUECER EL PLAN QUE YA ARMÓ EL MOTOR
 // ═══════════════════════════════════════════════════════════════════════════

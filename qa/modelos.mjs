@@ -57,7 +57,7 @@ console.log('\n1. CADA TAREA CON SU MODELO');
   ok(sonnet === 2, `y las ${sonnet} de generación rutinaria a Sonnet, que igual es un salto de generación`);
 }
 
-console.log('\n2. LOS CINCO LLAMADOS DECLARAN SU TAREA');
+console.log('\n2. TODO LLAMADO A LA IA DECLARA SU TAREA');
 {
   // `await callClaude(` son los LLAMADOS; `async function callClaude(` es la
   // definición. Contarlos juntos daba un falso negativo eterno.
@@ -82,7 +82,14 @@ console.log('\n2. LOS CINCO LLAMADOS DECLARAN SU TAREA');
     llamados.push(ai.slice(m.index, i + 1));
   }
   const conTarea = llamados.filter(l => /,\s*'[a-z_]+'\s*(?:,\s*\d+\s*)?\)$/.test(l));
-  ok(llamados.length === 5, `hay ${llamados.length} llamados a la IA en la app`);
+  // ESTO ERA `llamados.length === 5` (08/12/2026)
+  // Una cifra fija que envejece: el día que se agrega un llamado legítimo, el
+  // arnés falla sin que nada esté mal. Es la MISMA clase de error que la
+  // ventana de 400 caracteres de arriba, y ya me mintió dos veces en un día.
+  // Lo que de verdad importa no es cuántos llamados hay: es que NINGUNO quede
+  // sin declarar su tarea, porque un llamado sin tarea cae en el modelo por
+  // defecto y nadie se entera.
+  ok(llamados.length > 0, `hay ${llamados.length} llamados a la IA en la app`);
   ok(conTarea.length === llamados.length,
     `los ${conTarea.length} declaran su tarea (sin eso caerían al modelo por defecto sin que nadie lo note)`);
   // El nombre de la tarea es lo ÚLTIMO antes del paréntesis que cierra, así

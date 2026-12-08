@@ -10,7 +10,7 @@ import PlanClinico from "./PlanClinico.jsx";
 import { prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
 import { normalizarEstrategia } from "./fases.js";
 import { RANGOS_LESION, resolverRegion } from "./evaluacion.js";
-import { AIAnalisisEvaluacion } from "./AIActiva.jsx";
+import { AIAnalisisEvaluacion, AIRazonadorEvaluacion} from "./AIActiva.jsx";
 import { IRRADIACION, IRRADIACION_LABEL, semaforoDeCarga } from "./fisioCriterios.js";
 // Las medidas y el serializador de la evaluación se mudaron a su propio archivo
 // para que la capa de IA pueda importarlos: encerrados acá adentro, el
@@ -1296,16 +1296,22 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
             objetivos:last.objetivo||'no especificados',
             evolucion:last.evolucion||'no registrado',
           };
-          const aplicarFisio=(ai)=>{
-            const upd={...currentPac};
-            const ultimaIdx=upd.evaluaciones.length-1;
-            if(ultimaIdx>=0&&ai.fase_sugerida){
-              upd.evaluaciones=upd.evaluaciones.map((e,i)=>i===ultimaIdx?{...e,fase:ai.fase_sugerida,_iaSugerencia:ai.interpretacion}:e);
-              savePaciente(upd);
-              alert('✅ Fase actualizada a '+(ai.fase_sugerida||'').toUpperCase()+' según análisis IA');
-            }
-          };
-          return <div style={{marginBottom:12}}><AIAnalisisEvaluacion tipo="fisio" datos={datosIA} reglas={reglas} onApply={aplicarFisio}/></div>;
+          // LO QUE HABÍA ACÁ (y por qué el botón verde no hacía nada)
+          // `AIAnalisisEvaluacion tipo="fisio"` era el análisis del GIMNASIO:
+          // le pedía a la IA una fase entre RESTAURA/ACTIVA/POTENCIA/RINDE
+          // —las comerciales— como si fueran clínicas. Y su botón "Aplicar"
+          // leía `ai.fase_sugerida`, un campo que el análisis clínico nunca
+          // devolvió, y escribía sobre `paciente.evaluaciones`, un array que
+          // dejó de existir cuando las evaluaciones pasaron a su tabla.
+          // Dos motivos independientes para no hacer nada, los dos en silencio.
+          return <div style={{marginBottom:12}}>
+            <AIRazonadorEvaluacion
+              evaluacion={last} paciente={currentPac}
+              resumenDeterminista={resumenClinicoMultiRegion(currentPac,last)}
+              reglas={reglas}
+              historial={evals.slice(0,-1)}
+              onPlanCreado={async(plan)=>{ await savePlanClinico(plan); }} />
+          </div>;
         })()}
         {/* KPIs */}
         {last&&(

@@ -76,6 +76,39 @@ ok(/YA FIJADOS/.test(prompt2), 'los criterios llegan al constructor marcados com
 ok(/Dolor nocturno — eva \(nocturno\) <= 2/.test(prompt2), 'con su umbral, tal cual los fijó el paso 2');
 ok(/no los toques, no los repitas/.test(prompt2), 'y con la prohibición de re-proponerlos');
 
+// ── 2→PLAN · EL ESLABÓN QUE FALTABA ──────────────────────────────────────
+// Manu, 08/12: "pulso el botón verde de aplicar sugerencias pero no deriva a
+// nada. Queda todo ahí." Esto es esa derivación.
+console.log('\n2→PLAN · APLICAR LA PROPUESTA');
+const { planDesdePropuesta } = await import(R+'fisioRazonamiento.js');
+const { plan: PLAN_NUEVO, problemas: probPlan } = planDesdePropuesta({
+  analisis: SALIDA, validacion: V, evaluacion: { id:'ev1', fecha:'2026-12-08', objetivo: EV.objetivo },
+  porRegion, pacienteId:'pac1', fechaInicio:'2026-12-15',
+});
+ok(PLAN_NUEVO !== null, 'la propuesta deriva a un plan'+(PLAN_NUEVO?'':': '+probPlan.join(' | ')));
+ok(PLAN_NUEVO.fases_detalle.length === 2, 'con un bloque por región');
+const bloqueH = PLAN_NUEVO.fases_detalle.find(d=>d.region==='hombro');
+const bloqueM = PLAN_NUEVO.fases_detalle.find(d=>d.region==='muneca');
+ok(bloqueH.tejido !== bloqueM.tejido,
+   `y EL TEJIDO DE CADA REGIÓN, no uno copiado: "${bloqueH.tejido}" vs "${bloqueM.tejido}"`);
+ok(bloqueH.faseInicial === 'retorno_funcion' && bloqueM.faseInicial === 'proteccion',
+   'cada región arranca en SU estrategia, no todas en protección');
+ok(bloqueM.fases.length === 2 && bloqueM.fases[0].semanaDesde === 1 && bloqueM.fases[1].semanaDesde === 5,
+   'las semanas se encadenan por región: fase 1 en la semana 1, fase 2 en la 5');
+ok(bloqueH.fases[0].criterios.length === 2, 'y los criterios del paso 2 quedan DENTRO de su fase');
+ok(bloqueH.fases[0].criterios.every(c=>c.umbral!=null), 'con su umbral, listos para evaluarse solos');
+ok(bloqueH.fases[0].ejercicios.length === 0, 'sin ejercicios todavía: eso lo agrega el paso 3 encima');
+ok(PLAN_NUEVO.propuesta_ia?.analisis, 'y el análisis queda guardado AL LADO del plan, no en lugar de él');
+ok(planDesdePropuesta({ analisis:{}, validacion:V }).plan === null, 'sin propuesta no inventa un plan');
+ok(/no trajo una propuesta/.test(planDesdePropuesta({ analisis:{} }).problemas[0]), 'y lo dice en castellano');
+
+// Y el plan derivado tiene que servirle a la reevaluación sin traducir nada.
+const { faseVigente } = await import(R+'altaClinica.js');
+const fv = faseVigente(bloqueM, PLAN_NUEVO.fecha_inicio, '2026-12-20');
+ok(fv && fv.fase === 'proteccion', 'la reevaluación encuentra la fase vigente del plan derivado');
+ok(medicionesQuePide(fv.criterios).length > 0,
+   `y deriva ${medicionesQuePide(fv.criterios).length} medición(es) de sus criterios: el panel ya no queda vacío`);
+
 // ── PASO 3 · Lo que devuelve el constructor ──────────────────────────────
 console.log('\n3 · CONSTRUIR');
 const ej = (x={}) => ({ id:'rh_s01', para_que:'Capacidad del manguito.',
