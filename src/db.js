@@ -1,5 +1,9 @@
 // db.js — Capa de datos con fallback a estado local si Supabase no está disponible
 import { useState, useEffect, useCallback, useRef } from 'react'
+// La traducción de errores de guardado vive aparte para que los arneses la
+// puedan probar sin arrastrar el cliente de Supabase.
+import { explicarErrorDeGuardado } from './erroresDeGuardado.js'
+export { explicarErrorDeGuardado }
 import { supabase, isSupabaseReady } from './supabase.js'
 import { aplicarBandasDeTabla } from './motor.js'
 
@@ -1240,7 +1244,7 @@ export function usePlanesClinicos(pacienteId){
     if(isSupabaseReady){
       await verificarDueno('fisio_planes_clinicos','paciente_id',plan?.id,pacienteId,'plan clínico')
       const{error}=await supabase.from('fisio_planes_clinicos').upsert(toSave,{onConflict:'id'})
-      if(error)throw error
+      if(error)throw new Error(explicarErrorDeGuardado(error,'el plan clínico'))
       await fetch()
     } else setPlanes(p=>p.find(x=>x.id===plan.id)?p.map(x=>x.id===plan.id?toSave:x):[toSave,...p])
     return toSave

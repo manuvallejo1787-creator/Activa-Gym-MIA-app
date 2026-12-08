@@ -203,6 +203,14 @@ export default function PlanClinico({
 // definición de la fase: cuando abrís la que toca, el techo está a la vista.
 // ═══════════════════════════════════════════════════════════════════════════
 function GrillaSesiones({ plan, sesionesHechas = [], onGuardar, fs }) {
+  // El guardado podía fallar sin que nadie se enterara: la promesa se
+  // rechazaba y no la agarraba nadie. Ahora el botón dice qué pasó.
+  const [aviso, setAviso] = useState(null);
+  const guardar = async (campos) => {
+    setAviso(null);
+    try { await onGuardar(campos); setAviso({ ok: true, texto: 'Grilla guardada.' }); }
+    catch (e) { setAviso({ ok: false, texto: e.message || 'No se pudo guardar.' }); }
+  };
   const [frec, setFrec] = useState(() => ({ ...CONSULTAS_FASE, ...(plan.consultas_por_fase || {}) }));
   const [grilla, setGrilla] = useState(() => plan.sesiones_plan || null);
   const [abierta, setAbierta] = useState(null);
@@ -257,13 +265,22 @@ function GrillaSesiones({ plan, sesionesHechas = [], onGuardar, fs }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
         <div style={{ fontSize: 12, fontWeight: 800 }}>🗓 Sesiones del plan</div>
         <div style={{ display: 'flex', gap: 6 }}>
-          {grilla && <button onClick={() => onGuardar({ sesiones_plan: grilla, consultas_por_fase: frec })}
+          {grilla && <button onClick={() => guardar({ sesiones_plan: grilla, consultas_por_fase: frec })}
             style={{ ...fs.btnNV, fontSize: 10, padding: '4px 10px' }}>Guardar grilla</button>}
           <button onClick={regenerar} disabled={generando}
             style={{ ...fs.btnG, fontSize: 10, padding: '4px 10px' }}>
             {generando ? 'Generando…' : grilla ? 'Regenerar' : '⚡ Diseñar las sesiones'}</button>
         </div>
       </div>
+
+      {aviso && (
+        <div style={{
+          background: aviso.ok ? '#F0FDF4' : '#FEF2F2',
+          border: `1px solid ${aviso.ok ? '#86EFAC' : '#FCA5A5'}`,
+          color: aviso.ok ? '#15803D' : '#991B1B',
+          borderRadius: 6, padding: '7px 10px', fontSize: 10, lineHeight: 1.45, marginBottom: 8,
+        }}>{aviso.texto}</div>
+      )}
 
       {/* Frecuencia de CONSULTAS por fase — editable */}
       <div style={{ background: BG, borderRadius: 7, padding: 9, marginBottom: 9 }}>
@@ -1015,15 +1032,30 @@ function Reevaluacion({ paciente, plan, evaluaciones = [], sesiones = [], fs }) 
   const [abierto, setAbierto] = useState(false);
   const [valores, setValores] = useState({});
 
-  const bloques = (plan?.fases_detalle || []).map(d => {
+  const todos = (plan?.fases_detalle || []).map(d => {
     const faseActual = faseVigente(d, plan?.fecha_inicio);
-    const criterios = (faseActual?.criterios || []).filter(c => c && typeof c === 'object' && c.metrica);
+    const crudos = faseActual?.criterios || [];
+    const criterios = crudos.filter(c => c && typeof c === 'object' && c.metrica);
     return {
       region: d.region, tejido: d.tejido || '',
       fase: faseActual?.fase || '', faseLabel: faseActual?.label || faseActual?.fase || '',
       criterios, mediciones: medicionesQuePide(criterios),
+      // Para poder explicar la ausencia en vez de esconderla.
+      crudos: crudos.length, enFrases: crudos.length - criterios.length,
     };
-  }).filter(b => b.mediciones.length);
+  });
+  const bloques = todos.filter(b => b.mediciones.length);
+
+  // POR QUÉ ESTE BLOQUE EXISTE (08/12/2026)
+  // Manu: "no aparecen las evaluaciones intra fases". Tenía razón, y la causa
+  // era mía: si ninguna fase tiene criterios MEDIBLES, este panel devolvía
+  // null y desaparecía sin decir nada. Un panel que se esconde es peor que uno
+  // vacío: el que lo busca cree que la función no existe.
+  // Los planes cargados antes del rediseño tienen sus criterios como frases
+  // ("EVA ≤ 3/10 en reposo"), que no se pueden medir ni comparar. Eso hay que
+  // decirlo, con la salida al lado.
+  const soloFrases = !bloques.length && todos.some(b => b.enFrases > 0);
+  const sinNada = !bloques.length && !soloFrases;
 
   // El contexto con el que se evalúa: la última evaluación de esa región, las
   // sesiones, y lo que se acaba de cargar acá arriba de todo.
@@ -1051,7 +1083,30 @@ function Reevaluacion({ paciente, plan, evaluaciones = [], sesiones = [], fs }) 
     return null;   // las que se leen de estructuras (ROM, fuerza, tests) se miden en la evaluación completa
   };
 
-  if (!bloques.length) return null;
+  if (sinNada) {
+    return (
+      <div style={{ background: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: 8, padding: '10px 13px', marginBottom: 12, fontSize: 10, color: '#6B7280', lineHeight: 1.5 }}>
+        <strong style={{ color: '#374151' }}>Reevaluación periódica</strong><br />
+        Este plan todavía no tiene criterios de avance cargados, así que no hay nada que medir.
+        Los criterios salen del análisis con IA de la evaluación: generá el análisis y la lista aparece sola.
+      </div>
+    );
+  }
+
+  if (soloFrases) {
+    const cuantas = todos.reduce((a, b) => a + b.enFrases, 0);
+    return (
+      <div style={{ background: '#FFFBEB', border: '1px solid #FCD34D', borderRadius: 8, padding: '10px 13px', marginBottom: 12, fontSize: 10, color: '#92400E', lineHeight: 1.5 }}>
+        <strong>Reevaluación periódica — no se puede derivar todavía</strong><br />
+        Este plan tiene {cuantas} criterio{cuantas === 1 ? '' : 's'} escrito{cuantas === 1 ? '' : 's'} como frase
+        {cuantas === 1 ? '' : 's'} (del sistema anterior), por ejemplo <em>“EVA ≤ 3/10 en reposo”</em>.
+        Una frase no se puede medir ni comparar contra el día uno, así que no hay de dónde derivar qué medir.
+        <br /><br />
+        <strong>La salida:</strong> volvé a correr el análisis con IA sobre la evaluación. Devuelve los mismos
+        criterios con su umbral, y a partir de ahí esta lista se arma sola y se mantiene al día sin tocarla.
+      </div>
+    );
+  }
 
   return (
     <div style={{ marginBottom: 12 }}>
