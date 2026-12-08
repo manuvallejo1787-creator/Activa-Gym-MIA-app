@@ -180,7 +180,7 @@ console.log('\n4. Lo que NO se puede automatizar se dice, no se finge');
   ok(noAuto.length === 2 && noAuto.includes('sin_empeorar') && noAuto.includes('confirmacion'),
     `solo 2 métricas son manuales (${noAuto.join(', ')}): el resto se mide de verdad`);
   const auto = Object.entries(METRICAS).filter(([, m]) => m.auto).length;
-  ok(auto === 9, `${auto} métricas se evalúan solas contra la evaluación guardada, incluido el eje neural`);
+  ok(auto === 12, `${auto} métricas se evalúan solas: las 9 de antes más tolerancia a la carga, perimetría y signos inflamatorios`);
 }
 
 console.log('\n4b. EL CRITERIO NEURAL — de tilde a medición');
@@ -316,6 +316,79 @@ console.log('\n6. El semáforo de carga de la sesión');
     'el rojo dice reducir y reevaluar, no "parar todo": el objetivo es recuperar capacidad de carga');
 }
 
+console.log('\n6b. TOLERANCIA A LA CARGA, ahora automática (decidido el 08/12)');
+{
+  const crit = criterioVacio({ eje: 'carga', metrica: 'tolerancia_carga', que: 'Toleró la carga' });
+
+  // Con una sola sesión no hay con qué comparar. Esto es lo que separa un
+  // criterio exigible de uno que se da por bueno solo.
+  const una = evaluarCriterio(crit, { ev: EV, region: 'hombro', sesiones: [{ eva_inicio: 5, eva_fin: 3 }], confirmaciones: {} });
+  ok(una.estado === 'pendiente', 'con una sola sesión queda PENDIENTE, no "toleró"');
+  ok(/dos sesiones/i.test(una.detalle), 'y dice qué falta: ' + una.detalle);
+
+  // Caso que tolera: la sesión costó 3/10 y llegó a la siguiente igual o mejor.
+  const tolera = evaluarCriterio(crit, { ev: EV, region: 'hombro', confirmaciones: {},
+    sesiones: [{ eva_inicio: 4, eva_fin: 4 }, { eva_inicio: 5, eva_fin: 3 }] });
+  ok(tolera.estado === 'cumplido', 'costó 3/10 y llegó mejor a la siguiente → toleró');
+
+  // Caso que NO tolera: mismo costo, pero llegó peor.
+  const no = evaluarCriterio(crit, { ev: EV, region: 'hombro', confirmaciones: {},
+    sesiones: [{ eva_inicio: 7, eva_fin: 6 }, { eva_inicio: 5, eva_fin: 3 }] });
+  ok(no.estado === 'no_cumplido', 'costó 3/10 pero llegó peor a la siguiente → no toleró');
+  ok(/bajar la dosis/i.test(no.detalle), 'y dice qué hacer, no solo que falló');
+
+  // Semáforo rojo: no importa que haya vuelto al nivel previo.
+  const rojo = evaluarCriterio(crit, { ev: EV, region: 'hombro', confirmaciones: {},
+    sesiones: [{ eva_inicio: 3, eva_fin: 2 }, { eva_inicio: 5, eva_fin: 8 }] });
+  ok(rojo.estado === 'no_cumplido',
+    'un EVA de 8/10 durante el ejercicio no se tolera aunque al otro día haya bajado');
+
+  ok(evaluarCriterio(crit, { ev: EV, region: 'hombro', confirmaciones: {},
+    sesiones: [{ eva_inicio: null, eva_fin: 4 }, { eva_inicio: 5, eva_fin: 3 }] }).estado === 'pendiente',
+    'si falta un EVA, pendiente — no se completa con un supuesto');
+
+  ok(METRICAS.tolerancia_carga.auto === true, 'y la métrica quedó marcada como automática');
+}
+
+console.log('\n6c. EDEMA — el eje nuevo, con medición y no con un tilde');
+{
+  ok(!!EJES.edema, 'el eje de edema existe');
+  ok(Object.keys(EJES).length === 8, `hay ${Object.keys(EJES).length} ejes`);
+  ok(METRICAS.perimetria_pct.auto && METRICAS.signos_inflamatorios.auto,
+    'sus dos métricas se leen solas de la evaluación: no es un tilde con nombre nuevo');
+
+  const peri = criterioVacio({ eje: 'edema', metrica: 'perimetria_pct', lado: 'derecho',
+    ref: '15 cm sobre rótula', operador: '<=', umbral: 102, que: 'Perímetro simétrico' });
+  const hinchada = evaluarCriterio(peri, { ev: { perimetria: { d: 44, i: 40 } }, confirmaciones: {} });
+  ok(hinchada.estado === 'no_cumplido', 'rodilla 10% más gruesa que la sana → no cumple');
+  ok(/110/.test(hinchada.valor || ''), 'y muestra el número, no un sí/no: ' + hinchada.valor);
+
+  const pareja = evaluarCriterio(peri, { ev: { perimetria: { d: 40.4, i: 40 } }, confirmaciones: {} });
+  ok(pareja.estado === 'cumplido', '1% de diferencia → cumple');
+  ok(evaluarCriterio(peri, { ev: {}, confirmaciones: {} }).estado === 'pendiente',
+    'sin perimetría cargada, pendiente');
+
+  const sig = criterioVacio({ eje: 'edema', metrica: 'signos_inflamatorios', que: 'Sin signos inflamatorios' });
+  ok(evaluarCriterio(sig, { ev: { signos_inflamatorios: { calor: false, tumefaccion: false, rubor: false, derrame: false } }, confirmaciones: {} }).estado === 'cumplido',
+    'los cuatro signos mirados y ausentes → cumple');
+  ok(evaluarCriterio(sig, { ev: { signos_inflamatorios: { calor: false, tumefaccion: true } }, confirmaciones: {} }).estado === 'no_cumplido',
+    'con tumefacción → no cumple');
+  ok(evaluarCriterio(sig, { ev: { signos_inflamatorios: {} }, confirmaciones: {} }).estado === 'pendiente',
+    'LA DIFERENCIA QUE IMPORTA: no haberlos mirado es pendiente, no "ausentes"');
+}
+
+console.log('\n6d. El dolor nocturno ya tenía dónde ir');
+{
+  const noct = criterioVacio({ eje: 'dolor', metrica: 'eva', ref: 'nocturno',
+    operador: '<=', umbral: 2, que: 'Dolor nocturno' });
+  ok(evaluarCriterio(noct, { ev: { eva_nocturno: '1' }, confirmaciones: {} }).estado === 'cumplido',
+    'EVA nocturno 1/10 con umbral 2 → cumple');
+  ok(evaluarCriterio(noct, { ev: { eva_nocturno: '6' }, confirmaciones: {} }).estado === 'no_cumplido',
+    'EVA nocturno 6/10 → no cumple');
+  ok(evaluarCriterio(noct, { ev: {}, confirmaciones: {} }).estado === 'pendiente',
+    'sin medir, pendiente — no se asume que durmió bien');
+}
+
 console.log('\n7. La forma del criterio es estable');
 {
   const c = criterioVacio();
@@ -324,7 +397,7 @@ console.log('\n7. La forma del criterio es estable');
   ok(!faltan.length, `el criterio trae los ${campos.length} campos (faltan: ${faltan.join(', ') || 'ninguno'})`);
   ok(c.origen === 'ia', 'y arranca marcado como puesto por la IA, para distinguir lo que edita Manu');
   ok(criterioVacio().id !== criterioVacio().id, 'cada criterio nace con id propio');
-  ok(Object.keys(EJES).length === 7, `hay ${Object.keys(EJES).length} ejes disponibles, los 5 del documento más carga y juicio clínico`);
+  ok(Object.keys(EJES).length === 8, `hay ${Object.keys(EJES).length} ejes: los 5 del documento, más carga, juicio clínico y edema (agregado por Manu el 08/12)`);
   ok(Object.values(EJES).every(e => e.label && e.orden), 'cada eje tiene etiqueta y orden para mostrarse');
 }
 

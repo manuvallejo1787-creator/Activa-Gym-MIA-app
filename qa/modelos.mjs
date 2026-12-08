@@ -61,8 +61,27 @@ console.log('\n2. LOS CINCO LLAMADOS DECLARAN SU TAREA');
 {
   // `await callClaude(` son los LLAMADOS; `async function callClaude(` es la
   // definición. Contarlos juntos daba un falso negativo eterno.
-  const llamados = [...ai.matchAll(/await callClaude\([\s\S]{0,400}?\)\s*;/g)].map(m => m[0]);
-  const conTarea = llamados.filter(l => /,\s*'[a-z_]+'\s*\)/.test(l));
+  // CÓMO SE DELIMITA UN LLAMADO (reescrito el 08/12/2026)
+  // Antes esto era `[\s\S]{0,400}?\)\s*;` — una ventana fija de 400
+  // caracteres. Funcionó hasta que un llamado creció y el nombre de la tarea
+  // quedó afuera: el arnés dijo "hay 4 llamados" cuando había 5. El control
+  // se rompió por el tamaño del código, no por un error del código. Es la
+  // segunda vez que una ventana fija me miente acá.
+  // Ahora se recorren los paréntesis hasta el que cierra el llamado, sin tope:
+  // el largo del llamado deja de importar.
+  const llamados = [];
+  for (const m of ai.matchAll(/await callClaude\(/g)) {
+    let i = m.index + m[0].length - 1, prof = 0, comilla = null;
+    for (; i < ai.length; i++) {
+      const c = ai[i], previo = ai[i - 1];
+      if (comilla) { if (c === comilla && previo !== '\\') comilla = null; continue; }
+      if (c === "'" || c === '"' || c === '`') { comilla = c; continue; }
+      if (c === '(') prof++;
+      else if (c === ')') { prof--; if (prof === 0) break; }
+    }
+    llamados.push(ai.slice(m.index, i + 1));
+  }
+  const conTarea = llamados.filter(l => /,\s*'[a-z_]+'\s*(?:,\s*\d+\s*)?\)$/.test(l));
   ok(llamados.length === 5, `hay ${llamados.length} llamados a la IA en la app`);
   ok(conTarea.length === llamados.length,
     `los ${conTarea.length} declaran su tarea (sin eso caerían al modelo por defecto sin que nadie lo note)`);
@@ -78,7 +97,7 @@ console.log('\n2. LOS CINCO LLAMADOS DECLARAN SU TAREA');
   // La primera versión exigía el paréntesis PEGADO al nombre y dejó de ver el
   // llamado del razonador en cuanto se le agregó el tope. El arnés lo cazó al
   // instante, que es para lo que está.
-  const declaradas = [...new Set(llamados.map(l => (l.match(/,\s*'([a-z_]+)'\s*(?:,\s*\d+\s*)?\)\s*;$/) || [])[1]).filter(Boolean))];
+  const declaradas = [...new Set(llamados.map(l => (l.match(/,\s*'([a-z_]+)'\s*(?:,\s*\d+\s*)?\)$/) || [])[1]).filter(Boolean))];
   const enLista = declaradas.filter(t => new RegExp(`^\\s{6}${t}:\\s*"claude-`, 'm').test(api));
   ok(declaradas.length === 5 && declaradas.length === enLista.length,
     `EL CONTROL QUE EVITA UN RUTEO FANTASMA: las ${declaradas.length} tareas que la app nombra existen EXACTAS en la lista del servidor (${declaradas.join(', ')})`);

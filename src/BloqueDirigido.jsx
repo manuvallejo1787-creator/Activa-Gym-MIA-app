@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { REGIONES, REHAB_DB } from "./rehabDB.js";
 import { FASES_REHAB as FASES_CLINICAS } from "./criterios.js";
-import { FASE_CLINICA_A_LIBRERIA, regionDeZona, sugerirPatronBloqueado,
+import { normalizarEstrategia, regionDeZona, sugerirPatronBloqueado,
          ejerciciosDelPlan, armarBloqueDirigido } from "./rehabPuente.js";
 import { zonaTexto } from "./incidencias.js";
 import { useGymPlanes } from "./db.js";
@@ -68,7 +68,11 @@ export default function BloqueDirigido({ inc, cliente, exs = [], onGuardar, onCe
   const sugerido = useMemo(() => sugerirPatronBloqueado(zona, delPlan), [zona, delPlan]);
   const marcados = bloquear == null ? sugerido : bloquear;
 
-  const faseLib = FASE_CLINICA_A_LIBRERIA[faseClinica] || 'aguda';
+  // Antes: `FASE_CLINICA_A_LIBRERIA[faseClinica] || 'aguda'`. Ese `|| 'aguda'`
+  // era el problema: una fase ausente y una fase de protección daban el
+  // mismo resultado, así que un plan sin estrategia fijada salía con
+  // ejercicios de fase aguda sin que nadie lo hubiera decidido.
+  const faseLib = normalizarEstrategia(faseClinica).clave;
   const disponibles = useMemo(
     () => (REHAB_DB[region] && REHAB_DB[region][faseLib]) || [],
     [region, faseLib]);

@@ -45,6 +45,8 @@
 //      original ya existe, está probada (48 controles) y se deshace sola. Un
 //      segundo mecanismo paralelo sería una segunda cosa que puede fallar.
 import { regionDeZona } from './rehabPuente.js';
+import { evaluarCriterio } from './fisioCriterios.js';
+import { etiqueta } from './fases.js';
 
 const DIA = 864e5;
 const hoyISO = () => new Date().toISOString().slice(0, 10);
@@ -77,12 +79,43 @@ export function faseVigente(regionDetalle = {}, fechaInicio = null, hoy = hoyISO
   return dentro || fases[fases.length - 1];
 }
 
+// Evalúa los criterios medibles de una fase con los datos de hoy. Devuelve []
+// cuando no hay con qué: el gimnasio tiene que poder distinguir "no cumple" de
+// "nadie lo midió", igual que la clínica.
+function evaluarCriteriosDeFase(f, reg, { evaluaciones = [], sesiones = [] } = {}) {
+  const crs = Array.isArray(f.criterios) ? f.criterios : [];
+  // Los criterios viejos son frases sueltas y no se pueden evaluar: se
+  // devuelven como están, marcados, en vez de descartarlos en silencio.
+  const medibles = crs.filter(c => c && typeof c === 'object' && c.metrica);
+  if (!medibles.length) return [];
+
+  const dela = (evaluaciones || []).filter(e => e && (!reg.region || !e.region || e.region === reg.region));
+  const ev = dela[dela.length - 1] || {};
+  const ses = (sesiones || []).filter(s2 => s2 && (!reg.region || !s2.region || s2.region === reg.region));
+  const ctx = { ev, region: reg.region, sesiones: ses, confirmaciones: {} };
+
+  return medibles.map(c => {
+    const r = evaluarCriterio(c, ctx);
+    return {
+      que: c.que || r.que || '', eje: c.eje, metrica: c.metrica,
+      estado: r.estado, valor: r.valor, esperado: r.esperado, detalle: r.detalle,
+    };
+  });
+}
+
 // ── EL RESUMEN CLÍNICO, UNA ENTRADA POR REGIÓN ────────────────────────────
 // Es lo que consumen el pedido a la IA y el bloque preventivo. Se calcula una
 // vez y lo leen los dos, para que no se desincronicen: si cada uno lo
 // derivara por su cuenta, el preventivo podría traer ejercicios de una fase y
 // el texto de la IA describir otra.
-export function resumenClinico({ planes = [], pacienteId = null, hoy = hoyISO() } = {}) {
+// `evaluaciones` y `sesiones` son opcionales a propósito: sin ellas esto
+// sigue devolviendo lo de siempre, y con ellas devuelve además el VEREDICTO de
+// cada criterio. Esa es la diferencia entre mandarle al gimnasio "está en
+// carga progresiva" y mandarle "le falta 15% de prensión y ya recuperó el
+// rango" — lo segundo es un objetivo de entrenamiento; lo primero, una
+// etiqueta.
+export function resumenClinico({ planes = [], pacienteId = null, hoy = hoyISO(),
+                                 evaluaciones = [], sesiones = [] } = {}) {
   const propios = (planes || []).filter(p =>
     p && (!pacienteId || p.paciente_id === pacienteId) && Array.isArray(p.fases_detalle));
   const out = [];
@@ -115,13 +148,84 @@ export function resumenClinico({ planes = [], pacienteId = null, hoy = hoyISO() 
         faseObjetivo: f.objetivo || '',
         criterios: Array.isArray(f.criterios) ? f.criterios : [],
         dosis: f.dosis || {},
+        // ── LO QUE SE LLEVA EL GIMNASIO, Y ANTES NO CRUZABA ───────────────
+        // Los ejercicios con la DOSIS A LA QUE LLEGÓ, no solo su nombre. Es
+        // la diferencia entre que el entrenador arranque desde donde el
+        // paciente está o desde cero.
         ejercicios: (Array.isArray(f.ejercicios) ? f.ejercicios : [])
           .filter(e => e && e.id && e.nombre)
-          .map(e => ({ id: e.id, nombre: e.nombre, region: e.region || reg.region })),
+          .map(e => ({
+            id: e.id, nombre: e.nombre, region: e.region || reg.region,
+            etapa: e.etapa || null, etapaNombre: e.etapaNombre || '',
+            dosis: e.dosis || null, param: e.param || '',
+            paraQue: e.paraQue || '', progresaSi: e.progresaSi || '', regresaA: e.regresaA || '',
+          })),
+        // El veredicto de cada criterio medible, con el número de hoy.
+        criteriosEvaluados: evaluarCriteriosDeFase(f, reg, { evaluaciones, sesiones }),
+        proximaRevision: reg.proximaRevision || plan.proxima_revision || null,
       });
     });
   });
   return out;
+}
+
+// ── LOS CRITERIOS SIN CUMPLIR SE VUELVEN OBJETIVOS DE ACTIVA ──────────────
+// Manu, 08/12: "Debe haber continuidad entre un plan de rehab (naturalmente en
+// fase Restaura) y uno en fase Activa."
+//
+// Esto es esa continuidad, y es concreta: lo que quedó sin cumplir en la
+// clínica no se pierde en el alta, se convierte en el objetivo medible del
+// plan de gimnasio. El entrenador deja de recibir "alta de hombro" y recibe
+// "le falta 15% de prensión contra el lado sano, y ya recuperó el rango".
+//
+// Tres grupos, porque significan cosas distintas:
+//   · `objetivos`   lo que NO cumple → es lo que Activa tiene que mover
+//   · `aMedir`      lo que falta medir → el entrenador no puede saberlo, se
+//                   agenda con el fisio en vez de darlo por bueno
+//   · `logrado`     lo que ya cumple → no se vuelve a testear, y se le dice
+//                   al paciente, que es la mitad de la adherencia
+export function objetivosParaActiva(resumenes = []) {
+  const objetivos = [], aMedir = [], logrado = [];
+  (resumenes || []).forEach(r => {
+    (r.criteriosEvaluados || []).forEach(c => {
+      const fila = {
+        region: r.region, regionLabel: etiqueta(r.region) || r.region,
+        que: c.que, eje: c.eje, metrica: c.metrica,
+        valorHoy: c.valor, objetivo: c.esperado, detalle: c.detalle,
+      };
+      if (c.estado === 'cumplido') logrado.push(fila);
+      else if (c.estado === 'pendiente') aMedir.push(fila);
+      else objetivos.push(fila);
+    });
+  });
+  return { objetivos, aMedir, logrado };
+}
+
+// ── ¿PUEDE PASAR DE RESTAURA A ACTIVA? ────────────────────────────────────
+// La clínica da luz verde; ubicar al paciente en Activa sigue siendo una
+// decisión del Método. Acá solo se responde lo que es medible, y se responde
+// con los tres estados de siempre: no alcanza con que "no falle" nada — si
+// falta medir, falta medir, y eso no es un sí.
+export function luzVerdeParaActiva(resumenes = []) {
+  const { objetivos, aMedir, logrado } = objetivosParaActiva(resumenes);
+  if (!objetivos.length && !aMedir.length && !logrado.length) {
+    return { verde: false, motivo: 'Este plan todavía no tiene criterios medibles cargados.', objetivos, aMedir, logrado };
+  }
+  if (objetivos.length) {
+    return {
+      verde: false,
+      motivo: `Faltan ${objetivos.length} criterio(s) por cumplir: ${objetivos.map(o => o.que).join(', ')}.`,
+      objetivos, aMedir, logrado,
+    };
+  }
+  if (aMedir.length) {
+    return {
+      verde: false,
+      motivo: `Sin medir: ${aMedir.map(o => o.que).join(', ')}. No es lo mismo que no cumplir, pero tampoco es un sí.`,
+      objetivos, aMedir, logrado,
+    };
+  }
+  return { verde: true, motivo: `${logrado.length === 1 ? "El criterio de la fase está cumplido y medido" : `Los ${logrado.length} criterios de la fase están cumplidos y medidos`}.`, objetivos, aMedir, logrado };
 }
 
 // ── EL BLOQUE PREVENTIVO PARA EL PLAN DE SALA ─────────────────────────────
@@ -296,4 +400,87 @@ export function repartirPreventivos(bloques = [], nDias = 3, topePorDia = 2) {
     }
   });
   return porDia;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LA VUELTA DEL PUENTE — DEL GIMNASIO A LA CLÍNICA
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu, 08/12: "La interconectividad debe primar".
+//
+// Un puente de ida es un alta con más pasos. Si en el gimnasio reaparece
+// dolor y eso no vuelve con su contexto, el paciente llega a la clínica y se
+// lo evalúa de cero: se pierden las dos semanas de trabajo que ya había.
+//
+// Lo que vuelve NO es "le dolió el hombro". Es: qué ejercicio, con qué carga,
+// qué dolor, qué día, y sobre qué plan clínico cae. Con eso se reabre la fase
+// que corresponda en vez de empezar una evaluación nueva.
+//
+// LO QUE ESTA FUNCIÓN NO HACE, Y ES DELIBERADO
+// No cambia la fase sola. Propone, con el dato arriba de la mesa, y la
+// decisión sigue siendo del clínico — igual que el pase de fase y que el
+// desacople de estrategia. Un sistema que retrocede fases solo es un sistema
+// que el fisio deja de mirar.
+
+import { semaforoDeCarga } from './fisioCriterios.js';
+
+export const ACCION_VUELTA = {
+  revisar_fase: { k: 'revisar_fase', label: 'Revisar la fase', urgencia: 2,
+    nota: 'El dolor del gimnasio cae sobre una región con plan clínico abierto.' },
+  evaluar_nuevo: { k: 'evaluar_nuevo', label: 'Evaluar esta región', urgencia: 1,
+    nota: 'No hay plan clínico para esa zona: es una consulta nueva, no una recaída.' },
+  solo_registrar: { k: 'solo_registrar', label: 'Queda registrado', urgencia: 0,
+    nota: 'Molestia leve sobre una región ya dada de alta. Se anota y se sigue.' },
+};
+
+// `incidencias` son las del gimnasio; `resumenes` lo que devuelve resumenClinico().
+export function vueltaDelPuente({ incidencias = [], resumenes = [] } = {}) {
+  return (incidencias || []).filter(i => i && (i.zona || i.region)).map(inc => {
+    const region = regionDeZona(inc.zona) || inc.zona || inc.region;
+    const delPlan = (resumenes || []).find(r => r.region === region || r.regionRehab === region) || null;
+
+    const eva = inc.eva ?? null;
+    const sem = semaforoDeCarga(eva, !!inc.bandera_activa);
+    // Rojo o bandera: la fase se revisa aunque el plan parezca andar bien.
+    const fuerte = sem?.k === 'rojo' || !!inc.bandera_activa || !!inc.derivado_fisio;
+
+    const accion = delPlan
+      ? (fuerte || !delPlan.pasoElPlazo ? 'revisar_fase' : 'solo_registrar')
+      : 'evaluar_nuevo';
+
+    return {
+      incidenciaId: inc.id,
+      cliente: inc.cliente_nombre || '',
+      region,
+      regionLabel: etiqueta(region) || region,
+      // EL CONTEXTO QUE VUELVE. Sin esto, la clínica reevalúa de cero.
+      contexto: {
+        ejercicio: inc.ejercicio_nombre || inc.ejercicio_id || '',
+        sustituto: inc.sustituto_nombre || '',
+        eva, semaforo: sem?.k || null, semaforoAccion: sem?.accion || '',
+        fecha: inc.fecha || null,
+        momento: inc.momento || '',
+        reportadoPor: inc.reportado_por || '',
+        nota: inc.nota || '',
+        banderas: inc.bandera_activa ? 'sí' : 'no',
+        derivadoAFisio: !!inc.derivado_fisio,
+      },
+      // SOBRE QUÉ CAE. Esto es lo que permite reabrir en vez de empezar.
+      planClinico: delPlan ? {
+        planId: delPlan.planId, tejido: delPlan.tejido,
+        faseActual: delPlan.fase, faseLabel: delPlan.faseLabel,
+        semanaActual: delPlan.semanaActual, semanasTotales: delPlan.semanasTotales,
+        pasoElPlazo: delPlan.pasoElPlazo,
+      } : null,
+      accion,
+      accionMeta: ACCION_VUELTA[accion],
+      // La frase que lee el fisio, armada acá para que la pantalla no la escriba.
+      resumen: delPlan
+        ? `${inc.cliente_nombre || 'El cliente'} reportó ${eva != null ? `EVA ${eva}/10` : 'molestia'} en ${etiqueta(region) || region}` +
+          `${inc.ejercicio_nombre ? ` haciendo ${inc.ejercicio_nombre}` : ''}. ` +
+          `Tiene plan clínico abierto en esa región, en ${delPlan.faseLabel || delPlan.fase}` +
+          `${delPlan.semanaActual ? `, semana ${delPlan.semanaActual}` : ''}.`
+        : `${inc.cliente_nombre || 'El cliente'} reportó ${eva != null ? `EVA ${eva}/10` : 'molestia'} en ${etiqueta(region) || region}` +
+          `${inc.ejercicio_nombre ? ` haciendo ${inc.ejercicio_nombre}` : ''}. Sin plan clínico en esa región.`,
+    };
+  }).sort((a, b) => (b.accionMeta?.urgencia || 0) - (a.accionMeta?.urgencia || 0));
 }

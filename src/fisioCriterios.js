@@ -30,14 +30,18 @@ import { romGrados, calcROMpct, calcDN4 } from "./fisioMedidas.js";
 // ─── Los ejes ──────────────────────────────────────────────────────────────
 // Son los que usa Manu en su propio razonamiento clínico. La IA elige cuáles
 // aplican al caso; no está obligada a usar los cinco ni limitada a ellos.
+// Los ocho ejes. Manu agregó `edema` el 08/12 y decidió que `carga` pasara a
+// medirse sola. `clinico` queda como el único eje que depende de que él tilde
+// algo a mano — y queda a propósito: hay cosas que solo ve el que atiende.
 export const EJES = {
-  dolor:   { label: 'Dolor',            orden: 1, icon: '🔴' },
+  dolor:   { label: 'Dolor',             orden: 1, icon: '🔴' },
   neural:  { label: 'Síntomas neurales', orden: 2, icon: '⚡' },
-  rom:     { label: 'Movilidad (ROM)',  orden: 3, icon: '📐' },
-  fuerza:  { label: 'Fuerza',           orden: 4, icon: '💪' },
-  funcion: { label: 'Función',          orden: 5, icon: '🎯' },
-  carga:   { label: 'Tolerancia a la carga', orden: 6, icon: '📈' },
-  clinico: { label: 'Juicio clínico',   orden: 7, icon: '🩺' },
+  edema:   { label: 'Edema e inflamación', orden: 3, icon: '💧' },
+  rom:     { label: 'Movilidad (ROM)',   orden: 4, icon: '📐' },
+  fuerza:  { label: 'Fuerza',            orden: 5, icon: '💪' },
+  funcion: { label: 'Función',           orden: 6, icon: '🎯' },
+  carga:   { label: 'Tolerancia a la carga', orden: 7, icon: '📈' },
+  clinico: { label: 'Juicio clínico',    orden: 8, icon: '🩺' },
 };
 
 // ─── Las métricas, y de dónde sale cada dato ───────────────────────────────
@@ -55,7 +59,7 @@ export const METRICAS = {
   },
   eva: {
     label: 'EVA', unidad: '/10', auto: true,
-    pide: 'ref = "reposo" | "movimiento" | "durante_ejercicio" | "post_sesion"',
+    pide: 'ref = "reposo" | "nocturno" | "movimiento" | "durante_ejercicio" | "post_sesion"',
   },
   fuerza_mrc: {
     label: 'Fuerza manual (MRC 0-5)', unidad: '/5', auto: true,
@@ -77,6 +81,30 @@ export const METRICAS = {
   neural: {
     label: 'Síntomas neurales (no empeoraron)', unidad: '', auto: true,
     pide: 'nada: compara la última sesión contra la anterior',
+  },
+
+  // ── Tolerancia a la carga, ahora automática (decisión de Manu, 08/12) ───
+  // Antes era un tilde a mano. Se puede calcular con lo que la sesión YA
+  // guarda: el EVA del final de una sesión dice cuánto costó la carga, y el
+  // EVA del inicio de la siguiente dice si volvió al nivel previo. Las dos
+  // juntas son la regla de las 24 h que ya estaba escrita en la dosis de cada
+  // fase, pero que nadie podía exigir.
+  tolerancia_carga: {
+    label: 'Toleró la carga de la sesión anterior', unidad: '', auto: true,
+    pide: 'nada: compara el EVA de cierre de una sesión con el de apertura de la siguiente',
+  },
+
+  // ── Edema: el eje que pidió Manu, con medición de verdad ────────────────
+  // Un eje sin métrica es un tilde con nombre nuevo. La perimetría en cm
+  // contra el lado sano es objetiva, barata y repetible; los signos
+  // inflamatorios son el sí/no que la acompaña.
+  perimetria_pct: {
+    label: 'Perímetro del lado afectado vs el sano', unidad: '%', auto: true,
+    pide: 'ref = dónde se mide (ej "15 cm sobre rótula"), lado = el afectado',
+  },
+  signos_inflamatorios: {
+    label: 'Signos inflamatorios (calor, tumefacción, rubor, derrame)', unidad: '', auto: true,
+    pide: 'nada: los lee de la evaluación',
   },
   // ── Las que NO se pueden automatizar hoy ──────────────────────────────────
   // No es una limitación de diseño: es que la sesión clínica no guarda estos
@@ -182,6 +210,9 @@ function leerValor(cr, ctx) {
     case 'eva': {
       if (cr.ref === 'movimiento') return num(ev.eva_movimiento);
       if (cr.ref === 'reposo') return num(ev.eva_reposo);
+      // El dolor nocturno no necesitaba un eje propio: es un EVA más, y es el
+      // que más decide en hombro. Faltaba nombrarlo, nada más.
+      if (cr.ref === 'nocturno') return num(ev.eva_nocturno);
       // El EVA de la sesión es el que mide la respuesta al ejercicio, que es
       // lo que el criterio de dolor de una rehabilitación realmente vigila.
       if (cr.ref === 'durante_ejercicio' || cr.ref === 'post_sesion')
@@ -264,6 +295,50 @@ function leerValor(cr, ctx) {
       return peor ? 'empeoro' : 'estable';
     }
 
+    // ─── TOLERANCIA A LA CARGA ────────────────────────────────────────────
+    // Devuelve 'tolera' o 'no_tolera'. Hacen falta DOS sesiones: una que
+    // aplicó la carga y otra que muestre cómo llegó el paciente después. Con
+    // una sola no hay con qué comparar, y eso es 'pendiente' — nunca "toleró
+    // por defecto". Dar por tolerada una carga que nadie verificó es cómo se
+    // avanza de fase con un tendón que se está irritando.
+    case 'tolerancia_carga': {
+      if (sesiones.length < 2) return null;
+      const [ahora, antes] = sesiones;          // la más nueva primero
+      const costo = num(antes.eva_fin);         // cuánto costó aquella carga
+      const basalAntes = num(antes.eva_inicio);
+      const basalAhora = num(ahora.eva_inicio); // cómo llegó a la siguiente
+      if (costo === null || basalAntes === null || basalAhora === null) return null;
+
+      const sem = semaforoDeCarga(costo, !!ahora.neural?.parestesias && !antes.neural?.parestesias);
+      // Volver al nivel previo es la regla de las 24 h de la dosis: se tolera
+      // un pico durante el ejercicio si al día siguiente no quedó nada.
+      const volvio = basalAhora <= basalAntes;
+      if (sem?.k === 'rojo') return 'no_tolera';
+      return volvio ? 'tolera' : 'no_tolera';
+    }
+
+    // ─── EDEMA ────────────────────────────────────────────────────────────
+    // Perímetro del lado afectado como porcentaje del sano. 100% es simetría;
+    // por encima hay más volumen del lado afectado.
+    case 'perimetria_pct': {
+      const d = num(ev.perimetria?.d), i = num(ev.perimetria?.i);
+      if (d == null || i == null || d === 0 || i === 0) return null;
+      const afectado = cr.lado === 'izquierdo' ? i : d;
+      const sano     = cr.lado === 'izquierdo' ? d : i;
+      return Math.round(afectado / sano * 1000) / 10;
+    }
+
+    case 'signos_inflamatorios': {
+      const sg = ev.signos_inflamatorios;
+      if (!sg || typeof sg !== 'object') return null;
+      const claves = ['calor', 'tumefaccion', 'rubor', 'derrame'];
+      // Igual que el DN4: que estén todos en false es un hallazgo; que no se
+      // haya mirado ninguno es otra cosa.
+      const mirado = claves.some(k => sg[k] === true || sg[k] === false);
+      if (!mirado) return null;
+      return claves.some(k => sg[k] === true) ? 'presentes' : 'ausentes';
+    }
+
     default:
       return null;
   }
@@ -300,6 +375,8 @@ export function evaluarCriterio(cr, ctx) {
       // dejarlo adivinando por qué el criterio no avanza.
       detalle: cr.metrica === 'neural'
         ? 'Faltan dos sesiones con los síntomas neurales cargados para poder comparar'
+        : cr.metrica === 'tolerancia_carga'
+        ? 'Faltan dos sesiones con el EVA de inicio y de cierre para saber si toleró la carga'
         : `Falta medir: ${met.label}${cr.ref ? ` (${cr.ref})` : ''}`,
     };
   }
@@ -315,6 +392,33 @@ export function evaluarCriterio(cr, ctx) {
       detalle: bien
         ? 'La irradiación, las parestesias y la fuerza no empeoraron respecto de la sesión anterior'
         : 'EMPEORÓ respecto de la sesión anterior: no avanzar de fase y revisar la dosis',
+    };
+  }
+
+  // La tolerancia a la carga se evalúa por toleró / no toleró.
+  if (cr.metrica === 'tolerancia_carga') {
+    const bien = valor === 'tolera';
+    return {
+      ...base, auto: true,
+      estado: bien ? 'cumplido' : 'no_cumplido',
+      valor: bien ? 'toleró' : 'no toleró',
+      esperado: 'toleró la carga',
+      detalle: bien
+        ? 'El dolor volvió al nivel previo antes de la sesión siguiente: la dosis es adecuada'
+        : 'El dolor NO volvió al nivel previo, o la carga dio semáforo rojo: bajar la dosis antes de avanzar',
+    };
+  }
+
+  // El edema por signos se evalúa por presentes / ausentes.
+  if (cr.metrica === 'signos_inflamatorios') {
+    const bien = valor === 'ausentes';
+    return {
+      ...base, auto: true,
+      estado: bien ? 'cumplido' : 'no_cumplido',
+      valor, esperado: 'ausentes',
+      detalle: bien
+        ? 'Sin calor, tumefacción, rubor ni derrame'
+        : 'Signos inflamatorios presentes: el tejido todavía está en fase irritativa',
     };
   }
 
@@ -354,6 +458,36 @@ export function evaluarCriterio(cr, ctx) {
     esperado: `${cr.operador} ${umbral}${unidad}`,
     detalle: `${cr.que || met.label}: ${valor}${unidad} (se pide ${cr.operador} ${umbral}${unidad})`,
   };
+}
+
+// ─── QUÉ TIENE QUE MEDIR LA REEVALUACIÓN DE UNA FASE ──────────────────────
+// Esta es la función que hace cierta la regla del rediseño: la reevaluación
+// periódica NO es una lista propia, es el recorte de la evaluación que los
+// criterios de esta fase necesitan. Se deriva, no se mantiene.
+//
+// Dos criterios sobre el mismo dato se miden UNA vez: una reevaluación que
+// repite mediciones es una reevaluación que no se hace.
+export function medicionesQuePide(criterios = []) {
+  const vistas = new Map();
+  (criterios || []).forEach(c => {
+    if (!c || typeof c !== 'object' || !c.metrica) return;
+    const met = METRICAS[c.metrica];
+    if (!met) return;
+    const clave = `${c.metrica}|${c.ref || ''}|${c.lado || ''}|${c.region || ''}`;
+    if (vistas.has(clave)) {
+      // El mismo dato sirve a dos criterios: se anota, para que la pantalla
+      // pueda decir "esta medición decide dos cosas".
+      vistas.get(clave).criterios.push(c.que || met.label);
+      return;
+    }
+    vistas.set(clave, {
+      clave, metrica: c.metrica, label: met.label, unidad: met.unidad || '',
+      ref: c.ref || null, lado: c.lado || null, region: c.region || null,
+      pide: met.pide || '', auto: met.auto !== false,
+      criterios: [c.que || met.label],
+    });
+  });
+  return [...vistas.values()];
 }
 
 // ─── Evaluar una fase entera ───────────────────────────────────────────────

@@ -1041,19 +1041,14 @@ export function resumenDeterminista(cliente, metricas, avance) {
   return L.join('\n');
 }
 
-// Prompt para la capa interpretativa. Prohíbe explícitamente recalcular.
-export const PROMPT_INTERPRETACION = `Sos fisioterapeuta y preparador físico. Abajo hay un bloque de HECHOS YA CALCULADOS sobre un cliente.
-
-REGLAS ESTRICTAS:
-1. NO recalcules ningún número. Los valores del bloque son definitivos.
-2. NO inventes datos. Si algo dice "sin medir", tratalo como pendiente de medición, NUNCA como un mal resultado.
-3. NO contradigas el VEREDICTO DE AVANCE.
-
-Redactá en español rioplatense (voseo), tono profesional y directo, sin relleno:
-- INTERPRETACIÓN (3-4 oraciones): qué significa este cuadro en conjunto.
-- PRIORIDADES (máximo 3, ordenadas): en qué enfocar el entrenamiento, con el porqué.
-- PRECAUCIONES: qué evitar o regresar, si corresponde. Si no hay, decilo.
-- QUÉ FALTA MEDIR: listá lo pendiente y por qué importa. Omitir si no falta nada.`;
+// Acá vivía el prompt de la capa interpretativa: un prompt escrito el 29/10 para una capa
+// interpretativa que nunca se conectó. Lo marcaba el análisis de salud como
+// deuda desde entonces, en todas las corridas, durante seis semanas.
+//
+// Se borra en vez de conectarse, y el motivo es que su trabajo ya lo hace
+// otro: `promptAnalisisClinico` en fisioRazonamiento.js interpreta los hechos
+// calculados con la misma regla —no recalcular lo que el motor ya resolvió— y
+// encima razona por región. Conectar este habría sido un segundo intérprete.
 
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -283,9 +283,20 @@ export const getSemaforoPorFase=(fase)=>{
 // negocio, para dejar la traducción documentada en un solo lugar.
 // ════════════════════════════════════════════════════════════════════════
 
+// LA CLAVE Y LA ETIQUETA SALEN DE fases.js (08/12/2026)
+// Había tres listas de fases clínicas vivas: esta, `FASES_CLINICAS` en
+// fisioRazonamiento.js y `ESTRATEGIA` en fases.js. Mientras cada una tuviera
+// sus propias claves, cualquier cambio en una dejaba a las otras mintiendo.
+// Ahora la clave la impone fases.js: si alguien renombra una fase allá, esto
+// deja de compilar en vez de desincronizarse en silencio.
+// Lo que queda acá es presentación (badge, color, emoji) y los criterios en
+// frases, que son el respaldo legible de los planes viejos.
+import { ORDEN_ESTRATEGIA as _ORDEN, ESTRATEGIA as _ESTR } from './fases.js';
+const _k = (i) => _ORDEN[i];
+
 export const FASES_REHAB=[
   {
-    k:'proteccion', label:'Protección / Fase Aguda', badge:'R0', color:'#DC2626', emoji:'🩹',
+    k:_k(0), label:'Protección / Fase Aguda', badge:'R0', color:'#DC2626', emoji:'🩹',
     objetivo_clinico:'Controlar dolor e inflamación, proteger el tejido lesionado, evitar el gesto agresor.',
     criterios_avance_generico:[
       'EVA ≤ 3/10 en reposo',
@@ -294,7 +305,7 @@ export const FASES_REHAB=[
     ],
   },
   {
-    k:'carga_progresiva', label:'Carga Progresiva', badge:'R1', color:'#D97706', emoji:'📈',
+    k:_k(1), label:'Carga Progresiva', badge:'R1', color:'#D97706', emoji:'📈',
     objetivo_clinico:'Recuperar ROM funcional, reintroducir carga controlada sobre el tejido, restaurar control motor local.',
     criterios_avance_generico:[
       'EVA ≤ 2/10 con carga funcional',
@@ -304,7 +315,7 @@ export const FASES_REHAB=[
     ],
   },
   {
-    k:'retorno_funcion', label:'Retorno Funcional', badge:'R2', color:'#16A34A', emoji:'🎯',
+    k:_k(2), label:'Retorno Funcional', badge:'R2', color:'#16A34A', emoji:'🎯',
     objetivo_clinico:'Recuperar la capacidad funcional específica del objetivo del paciente (deporte, trabajo, AVD) sin restricciones ni compensaciones.',
     criterios_avance_generico:[
       'EVA 0/10 en la actividad objetivo',

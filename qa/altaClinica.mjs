@@ -15,7 +15,9 @@
 // isometrías submáximas y crioterapia a un plan de gimnasio es arrastrar lo
 // que se hace cuando NO se puede cargar, justo cuando ya se puede.
 import { resumenClinico, faseVigente, semanaDeTratamiento, bloquePreventivo,
-         textoClinicoParaIA, candidatosASala, repartirPreventivos } from '../src/altaClinica.js';
+         textoClinicoParaIA, candidatosASala, repartirPreventivos,
+         objetivosParaActiva, luzVerdeParaActiva,
+         vueltaDelPuente, ACCION_VUELTA } from '../src/altaClinica.js';
 
 let fallos = 0;
 const ok = (c, d) => { if (!c) { console.log('  ✗ ' + d); fallos++; } else console.log('  ✓ ' + d); };
@@ -253,6 +255,173 @@ console.log('\n8. REPARTIR EL PREVENTIVO ENTRE LOS DÍAS — el caso real lo rom
     'un bloque sin ejercicios no ocupa lugar');
   ok(repartirPreventivos([{region:'x',exercises:[{exId:'a'}]}], 0).length === 1,
     'con 0 días devuelve al menos uno en lugar de un array vacío');
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LA CONTINUIDAD RESTAURA → ACTIVA (08/12/2026)
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu: "Debe haber continuidad entre un plan de rehab (naturalmente en fase
+// Restaura) y uno en fase Activa."
+//
+// Hoy lo que cruza es una frase: el entrenador recibe "alta de hombro" y arma
+// la rutina como si el paciente recién llegara. Vuelve a testear lo que se
+// midió hace dos semanas y pone cargas que el hombro todavía no tolera.
+//
+// EL CONTROL QUE MÁS IMPORTA ESTÁ EN EL PUNTO 3: que "falta medir" NO sea luz
+// verde. Es la misma regla de toda la clínica, y acá es donde más barato
+// resulta romperla: nadie midió la prensión, nada "falla", y el paciente pasa
+// a entrenar con un déficit que no se vio.
+
+const CRITR = (x = {}) => ({
+  eje: 'fuerza', que: 'Prensión del lado afectado', metrica: 'dinamometria_pct',
+  lado: 'derecho', operador: '>=', umbral: 90, obligatorio: true, ...x,
+});
+
+const PLANR = (criterios, ejercicios = []) => ({
+  id: 'p1', paciente_id: 'pac1', fecha_inicio: '2026-11-01', semanas: 12, estado: 'activo',
+  fases_detalle: [{
+    region: 'hombro', tejido: 'Tendinopatía del supraespinoso', objetivo: 'Volver a coser',
+    fases: [{ fase: 'carga_progresiva', label: 'Carga progresiva', semanaDesde: 1, semanaHasta: 12,
+              objetivo: 'Recuperar capacidad de carga', criterios, ejercicios }],
+  }],
+});
+
+console.log('\nN. LO QUE CRUZA AL GIMNASIO SON DATOS, NO UNA FRASE');
+{
+  const ejercicios = [{
+    id: 'rh_s01', nombre: 'Rotación externa con banda', region: 'hombro',
+    etapa: 2, etapaNombre: 'Isotónico lento',
+    dosis: { series: 3, reps: '12', carga: 'Banda roja', descanso: '60 seg', frecuencia: '3 por semana' },
+    param: '3×12 · Banda roja · 60 seg · 3 por semana',
+    paraQue: 'Capacidad del manguito en rango medio.',
+    progresaSi: 'Sin dolor a las 24 h durante una semana', regresaA: 'Isométrico en neutro',
+  }];
+  const ev = { region: 'hombro', dinamometria: { d: '20', i: '30' } };
+  const r = resumenClinico({ planes: [PLANR([CRITR()], ejercicios)], pacienteId: 'pac1',
+                             hoy: '2026-12-08', evaluaciones: [ev], sesiones: [] });
+  ok(r.length === 1, 'se resume la región del plan');
+  const e = r[0].ejercicios[0];
+  ok(e.dosis && e.dosis.series === 3, 'el ejercicio cruza CON SU DOSIS, no solo con el nombre');
+  ok(e.progresaSi && e.regresaA, 'y con cómo progresa y cómo regresa');
+  ok(e.etapa === 2 && e.etapaNombre === 'Isotónico lento', 'y sabe de qué etapa venía');
+  ok(r[0].criteriosEvaluados.length === 1, 'y los criterios cruzan evaluados, con el número de hoy');
+  ok(/67/.test(String(r[0].criteriosEvaluados[0].valor)),
+    'con el valor real: ' + r[0].criteriosEvaluados[0].valor + ' (20 de 30 kg = 67% del lado sano)');
+}
+
+console.log('\nN+1. Lo que no se cumplió se vuelve objetivo de Activa');
+{
+  const ev = { region: 'hombro', dinamometria: { d: '20', i: '30' } };
+  const r = resumenClinico({ planes: [PLANR([CRITR(), CRITR({ metrica: 'eva', ref: 'reposo', operador: '<=', umbral: 3, que: 'Dolor en reposo', eje: 'dolor' })])],
+                             pacienteId: 'pac1', hoy: '2026-12-08', evaluaciones: [{ ...ev, eva_reposo: '2' }] });
+  const o = objetivosParaActiva(r);
+  ok(o.objetivos.length === 1, 'la prensión al 67% con meta 90% queda como objetivo de Activa');
+  ok(/Prensión/.test(o.objetivos[0].que), 'y se nombra como lo lee el entrenador: ' + o.objetivos[0].que);
+  ok(o.objetivos[0].valorHoy && o.objetivos[0].objetivo,
+    `con el valor de hoy y la meta: ${o.objetivos[0].valorHoy} → ${o.objetivos[0].objetivo}`);
+  ok(o.logrado.length === 1 && /Dolor/.test(o.logrado[0].que),
+    'y el dolor en reposo, que SÍ cumple, queda como logrado: no se vuelve a testear');
+  ok(o.aMedir.length === 0, 'sin nada pendiente de medir en este caso');
+}
+
+console.log('\nN+2. "FALTA MEDIR" NO ES LUZ VERDE');
+{
+  // Nadie midió la prensión. Nada "falla". Es el agujero más barato de todos.
+  const sinMedir = resumenClinico({ planes: [PLANR([CRITR()])], pacienteId: 'pac1',
+                                    hoy: '2026-12-08', evaluaciones: [{ region: 'hombro' }] });
+  const o = objetivosParaActiva(sinMedir);
+  ok(o.aMedir.length === 1 && o.objetivos.length === 0,
+    'un criterio sin medir cae en "a medir", NO en "no cumple"');
+  const lv = luzVerdeParaActiva(sinMedir);
+  ok(lv.verde === false, 'EL CONTROL QUE MÁS IMPORTA: sin medir no hay luz verde para pasar a Activa');
+  ok(/tampoco es un sí/.test(lv.motivo), 'y el motivo lo dice así: ' + lv.motivo);
+
+  // Todo medido y cumplido.
+  const ok2 = resumenClinico({ planes: [PLANR([CRITR({ umbral: 60 })])], pacienteId: 'pac1',
+                               hoy: '2026-12-08', evaluaciones: [{ region: 'hombro', dinamometria: { d: '20', i: '30' } }] });
+  const lv2 = luzVerdeParaActiva(ok2);
+  ok(lv2.verde === true, 'con todos los criterios medidos y cumplidos, luz verde');
+  ok(/cumplido.? y medido.?/.test(lv2.motivo), 'y dice por qué: ' + lv2.motivo);
+
+  // Uno cumple, otro no.
+  const mixto = resumenClinico({ planes: [PLANR([CRITR({ umbral: 60 }), CRITR({ umbral: 95 })])], pacienteId: 'pac1',
+                                 hoy: '2026-12-08', evaluaciones: [{ region: 'hombro', dinamometria: { d: '20', i: '30' } }] });
+  ok(luzVerdeParaActiva(mixto).verde === false, 'si uno no cumple, no hay luz verde aunque el otro sí');
+
+  ok(luzVerdeParaActiva([]).verde === false, 'un plan sin criterios medibles tampoco da luz verde sola');
+  ok(/todavía no tiene criterios/.test(luzVerdeParaActiva([]).motivo), 'y lo dice en castellano');
+}
+
+console.log('\nN+3. Los criterios viejos, que son frases, no rompen nada');
+{
+  const viejo = resumenClinico({ planes: [PLANR(['EVA ≤ 3/10 en reposo', 'Sin signos inflamatorios'])],
+                                 pacienteId: 'pac1', hoy: '2026-12-08', evaluaciones: [{ region: 'hombro' }] });
+  ok(viejo[0].criteriosEvaluados.length === 0, 'una frase suelta no se puede evaluar y no se inventa un veredicto');
+  ok(viejo[0].criterios.length === 2, 'pero las frases siguen viajando, para que la pantalla las muestre');
+  ok(luzVerdeParaActiva(viejo).verde === false, 'y un plan con criterios en frases no da luz verde automática');
+}
+
+console.log('\nN+4. Sin evaluaciones, el resumen sigue andando como antes');
+{
+  const r = resumenClinico({ planes: [PLANR([CRITR()])], pacienteId: 'pac1', hoy: '2026-12-08' });
+  ok(r.length === 1, 'sin evaluaciones ni sesiones devuelve el resumen igual');
+  ok(r[0].criteriosEvaluados.length === 1 && r[0].criteriosEvaluados[0].estado === 'pendiente',
+    'con los criterios marcados como pendientes, que es la verdad');
+}
+
+
+console.log('\nN+5. LA VUELTA DEL PUENTE — del gimnasio a la clínica');
+{
+  // Un puente de ida es un alta con más pasos. Si el dolor del gimnasio no
+  // vuelve con su contexto, el paciente se evalúa de cero y se pierden las
+  // dos semanas de trabajo que ya había.
+  const conPlan = resumenClinico({ planes: [PLANR([CRITR()])], pacienteId: 'pac1', hoy: '2026-12-08',
+                                   evaluaciones: [{ region: 'hombro', dinamometria: { d: '20', i: '30' } }] });
+
+  const inc = {
+    id: 'i1', cliente_nombre: 'Natalia', zona: 'hombro', eva: 6, fecha: '2026-12-07',
+    ejercicio_nombre: 'Press militar con mancuernas', momento: 'durante la serie',
+    reportado_por: 'Santi', nota: 'Pinchazo al subir', bandera_activa: false,
+  };
+  const [v] = vueltaDelPuente({ incidencias: [inc], resumenes: conPlan });
+
+  ok(v.accion === 'revisar_fase', 'una molestia sobre una región con plan abierto manda a revisar la fase');
+  ok(v.contexto.ejercicio === 'Press militar con mancuernas',
+    'Y ESTO ES LO QUE FALTABA: vuelve CON el ejercicio que la provocó');
+  ok(v.contexto.eva === 6 && v.contexto.semaforo === 'rojo', 'con el EVA y su semáforo: ' + v.contexto.semaforo);
+  ok(v.contexto.fecha === '2026-12-07' && v.contexto.reportadoPor === 'Santi', 'con la fecha y quién lo reportó');
+  ok(v.planClinico && v.planClinico.faseLabel, 'y sabe sobre qué plan y qué fase cae: ' + v.planClinico.faseLabel);
+  ok(v.planClinico.tejido === 'Tendinopatía del supraespinoso', 'con el tejido que ya estaba trabajado');
+  ok(/plan clínico abierto/.test(v.resumen), 'y trae la frase lista para el fisio: ' + v.resumen);
+
+  // Sin plan clínico en esa zona: es consulta nueva, no recaída.
+  const [v2] = vueltaDelPuente({ incidencias: [{ ...inc, zona: 'rodilla' }], resumenes: conPlan });
+  ok(v2.accion === 'evaluar_nuevo', 'una zona sin plan clínico es consulta nueva, no recaída');
+  ok(v2.planClinico === null, 'y no inventa un plan que no existe');
+  ok(/Sin plan clínico/.test(v2.resumen), 'la frase lo dice: ' + v2.resumen);
+
+  // Lo urgente primero.
+  const varias = vueltaDelPuente({
+    incidencias: [{ ...inc, id: 'a', zona: 'rodilla' }, { ...inc, id: 'b', zona: 'hombro' }],
+    resumenes: conPlan,
+  });
+  ok(varias[0].incidenciaId === 'b', 'lo que cae sobre un plan abierto se ordena primero');
+
+  // Una bandera manda a revisar aunque el EVA sea bajo.
+  const [bandera] = vueltaDelPuente({ incidencias: [{ ...inc, eva: 1, bandera_activa: true }], resumenes: conPlan });
+  ok(bandera.accion === 'revisar_fase' && bandera.contexto.semaforo === 'rojo',
+    'una bandera activa manda a revisar la fase aunque el dolor sea 1/10');
+
+  ok(Object.keys(ACCION_VUELTA).length === 3, 'hay tres acciones posibles y cada una dice por qué');
+  ok(Object.values(ACCION_VUELTA).every(a => a.label && a.nota), 'con su etiqueta y su nota para la pantalla');
+
+  ok(vueltaDelPuente({}).length === 0, 'sin incidencias no devuelve nada ni explota');
+  ok(vueltaDelPuente({ incidencias: [{ id: 'x' }] }).length === 0, 'una incidencia sin zona se ignora en vez de romper');
+
+  // LO QUE NO HACE, Y ES DELIBERADO.
+  ok(!('faseNueva' in v) && !('cambiarFase' in v),
+    'NO cambia la fase sola: propone, y la decisión sigue siendo del clínico');
 }
 
 console.log(fallos === 0 ? '\n✅ alta clínica: todo pasa\n' : `\n❌ alta clínica: ${fallos} fallo(s)\n`);

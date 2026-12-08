@@ -35,19 +35,23 @@
 //            YA VALIDADO por él.
 import { TESTS_ESP } from "./fisioMedidas.js";
 import { REGIONES, REHAB_DB, FASES_REHAB } from "./rehabDB.js";
-import { METRICAS, EJES, DIRECCION_ESCALA } from "./fisioCriterios.js";
+import { METRICAS, EJES, DIRECCION_ESCALA, medicionesQuePide } from "./fisioCriterios.js";
+import { ESTRATEGIA, ORDEN_ESTRATEGIA, esEstrategia, esNegocio, etiqueta, claveCatalogo } from "./fases.js";
 
 // Las fases clínicas de rehabilitación. NO son las del Método Activa Integra.
 // Manu fue explícito: "criterios de avance de fases (no del método activa
 // integra) sino el de rehabilitación".
-export const FASES_CLINICAS = [
-  { k: 'proteccion',       label: 'Protección',          prot: 'aguda',
-    objetivo: 'Bajar irritabilidad sin generar descondicionamiento' },
-  { k: 'carga_progresiva', label: 'Carga progresiva',    prot: 'subaguda',
-    objetivo: 'Recuperar capacidad de carga del tejido' },
-  { k: 'retorno_funcion',  label: 'Retorno a la función', prot: 'cronica',
-    objetivo: 'Integrar la carga en las demandas reales de la persona' },
-];
+// Esta era la CUARTA lista de las mismas tres fases. Ahora se arma desde
+// fases.js: la clave, la etiqueta y la clave de catálogo salen de allá, y acá
+// solo queda el objetivo clínico de cada una, que es lo propio de este módulo.
+const OBJETIVO_DE_FASE = {
+  proteccion:       'Bajar irritabilidad sin generar descondicionamiento',
+  carga_progresiva: 'Recuperar capacidad de carga del tejido',
+  retorno_funcion:  'Integrar la carga en las demandas reales de la persona',
+};
+export const FASES_CLINICAS = ORDEN_ESTRATEGIA.map(k => ({
+  k, label: ESTRATEGIA[k].label, prot: claveCatalogo(k), objetivo: OBJETIVO_DE_FASE[k],
+}));
 
 // ─── Las pruebas de las regiones evaluadas, con su valor diagnóstico ───────
 // Esto es lo que permite rankear hipótesis en serio. Una prueba con 97% de
@@ -80,6 +84,32 @@ export function tablaPruebas(regiones = [], testsEsp = {}) {
     L.push('');
   });
   return L.join('\n');
+}
+
+// ─── LO QUE EL SISTEMA YA RESOLVIÓ POR REGIÓN ─────────────────────────────
+// Esto es nuevo (08/12) y es la mitad del arreglo. Antes el razonador recibía
+// UNA fase para toda la evaluación, y encima derivada de la fase comercial.
+// Ahora recibe, por región, el tejido, hace cuánto empezó, en qué fase está
+// ese tejido y qué estrategia propone — más el motivo cuando el clínico se
+// apartó de la propuesta. La IA no tiene que deducir nada de esto: ya está
+// decidido con fundamento biológico, y su trabajo empieza después.
+export function tablaRegiones(porRegion = []) {
+  if (!porRegion.length) return '(sin regiones resueltas)';
+  return porRegion.map(r => {
+    const L = [`── ${(r.label || r.region).toUpperCase()} ──`];
+    L.push(`Tejido / hipótesis de trabajo: ${r.tejido || 'sin definir'}`);
+    if (r.plazo) L.push(`Plazo biológico de ese tejido: ${r.plazo.semanas[0]} a ${r.plazo.semanas[1]} semanas — ${r.plazo.nota}`);
+    L.push(`Hace cuánto empezó: ${r.rangoLabel || 'no se sabe'}`);
+    L.push(`Fase de tejido: ${r.faseTejidoLabel || 'sin determinar'}${r.motivoFase ? ` (${r.motivoFase})` : ''}`);
+    if (r.faseAmbigua) L.push('⚠ La fase cae en el borde de dos: confirmala o pedí el dato que falta.');
+    if (r.estrategia) {
+      L.push(`ESTRATEGIA QUE RIGE: ${r.estrategiaLabel}${r.desacoplada ? ' — LA FIJÓ EL CLÍNICO, apartándose de la propuesta' : ' (propuesta por la fase de tejido)'}`);
+      if (r.desacoplada && r.motivoDesacople) L.push(`Motivo escrito por el clínico: "${r.motivoDesacople}"`);
+    } else {
+      L.push(`ESTRATEGIA: sin fijar — ${r.aviso || 'faltan datos'}`);
+    }
+    return L.join('\n');
+  }).join('\n\n');
 }
 
 // ─── La biblioteca de rehab, para que prescriba de lo que existe ───────────
@@ -132,7 +162,7 @@ REGLAS QUE NO SE NEGOCIAN
 // ═══════════════════════════════════════════════════════════════════════════
 export function promptAnalisisClinico({
   resumenDeterminista = '', regiones = [], testsEsp = {},
-  historial = [], ctxReglasTexto = '', faseRehabActual = '',
+  historial = [], ctxReglasTexto = '', porRegion = [],
 }) {
   const ejes = Object.entries(EJES).map(([k, v]) => `"${k}" (${v.label})`).join(', ');
   const metricasAuto = Object.entries(METRICAS).filter(([, m]) => m.auto)
@@ -152,9 +182,20 @@ PRUEBAS ESPECIALES DISPONIBLES, SU RESULTADO Y SU VALOR DIAGNÓSTICO
 (las que dicen NO SE HIZO son las que podrías pedir para confirmar)
 ${tablaPruebas(regiones, testsEsp)}
 
-FASE CLÍNICA DE REHABILITACIÓN REGISTRADA HOY: ${faseRehabActual || 'no registrada'}
-(protección / carga progresiva / retorno a la función — NO es la fase del
-Método Activa Integra, que es clasificación de negocio y acá no se usa)
+${'='.repeat(70)}
+LO QUE EL SISTEMA YA RESOLVIÓ POR REGIÓN — NO LO VUELVAS A DEDUCIR
+${'='.repeat(70)}
+${tablaRegiones(porRegion)}
+${'='.repeat(70)}
+
+Cada región tiene SU tejido, SU tiempo de evolución y SU estrategia. Un mismo
+paciente puede estar en protección de una región y en carga progresiva de otra
+al mismo tiempo: eso no es un error, es lo que pasa en la camilla.
+
+Las estrategias son: ${ORDEN_ESTRATEGIA.map(k => `"${k}" (${ESTRATEGIA[k].label})`).join(', ')}.
+NO existen "restaura", "activa", "potencia" ni "rinde" en este razonamiento:
+son clasificación comercial del Método Activa Integra y acá no se usan. Si las
+nombrás, la respuesta se descarta.
 ${historial.length ? `\nSESIONES PREVIAS:\n${historial.map(h => '· ' + h).join('\n')}` : ''}
 ${ctxReglasTexto}${REGLAS_COMUNES}
 
@@ -173,12 +214,19 @@ Un razonamiento clínico, no un listado. Concretamente:
   o hallazgos que no cierran entre sí. Si el caso es claro, poné
   "fase0": null y arrancá directo: no metas una fase de confirmación por
   prolijidad, porque cuesta sesiones de las que el paciente contrató.
-· Proponé los EJES DE CRITERIO de avance de fase para ESTE caso. Vos elegís
-  cuáles aplican —un caso con componente neural no se mide con los mismos ejes
-  que un esguince— pero cada criterio tiene que venir con umbral concreto y
-  medible, porque el sistema los evalúa solo contra la evaluación guardada.
 · Decí qué le falta a la evaluación para poder sostener o descartar tus
   hipótesis.
+· Y después, UNA PROPUESTA DE PLAN. Esto es nuevo y es la mitad de tu trabajo:
+  para cada región, desde qué estrategia arranca y qué fases vienen después,
+  con el objetivo de cada una en una línea medible, cuántas semanas estimás, y
+  QUÉ HAY QUE MEDIR PARA PASAR A LA SIGUIENTE.
+  Los criterios van ADENTRO de su fase, no en una lista aparte. Esa es la
+  regla que hace que la reevaluación periódica sea exactamente lo que los
+  criterios de esa fase necesitan, sin una segunda lista que mantener.
+  Vos elegís qué ejes aplican —un caso con componente neural no se mide con
+  los mismos ejes que un esguince— pero cada criterio tiene que venir con
+  umbral concreto, porque el sistema los evalúa solo contra la evaluación
+  guardada.
 
 Respondé ÚNICAMENTE con este JSON:
 {
@@ -209,20 +257,40 @@ Respondé ÚNICAMENTE con este JSON:
     }
   ],
   "fase0": null,
-  "criterios_propuestos": [
-    {
-      "eje": uno de: ${ejes},
-      "que": "qué se mide, en palabras, como se va a leer en el informe del paciente",
-      "metrica": "una de las de abajo",
-      "ref": "según lo que pida la métrica",
-      "region": "clave de región",
-      "lado": "derecho" | "izquierdo" | "bilateral" | null,
-      "operador": ">=" | "<=" | "==" | "negativo",
-      "umbral": número,
-      "porque": "por qué ESTE criterio en ESTE caso, 1 línea",
-      "obligatorio": true
-    }
-  ],
+  "propuesta_plan": {
+    "regiones": [
+      {
+        "region": "clave de la región, igual a la de arriba",
+        "fase_partida": una de: ${ORDEN_ESTRATEGIA.map(k => `"${k}"`).join(' | ')},
+        "coincide_con_la_estrategia_que_rige": true | false,
+        "por_que_me_aparto": "solo si pusiste false: qué hallazgo lo justifica. Si pusiste true, dejalo en null",
+        "fases": [
+          {
+            "fase": una de: ${ORDEN_ESTRATEGIA.map(k => `"${k}"`).join(' | ')},
+            "objetivo": "una línea, medible, como se la decís al paciente",
+            "semanas_estimadas": número,
+            "no_hacer": ["las contraindicaciones de ESTE caso en ESTA fase, no las generales"],
+            "criterios": [
+              {
+                "eje": uno de: ${ejes},
+                "que": "qué se mide, en palabras, como se va a leer en el informe del paciente",
+                "metrica": "una de las de abajo",
+                "ref": "según lo que pida la métrica",
+                "region": "clave de región",
+                "lado": "derecho" | "izquierdo" | "bilateral" | null,
+                "operador": ">=" | "<=" | "==" | "negativo",
+                "umbral": número,
+                "porque": "por qué ESTE criterio en ESTA fase de ESTE caso, 1 línea",
+                "obligatorio": true
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "orden_de_prioridad": "qué región se trabaja primero y por qué, en 1-2 líneas",
+    "duracion_total_semanas": número
+  },
   "faltantes_evaluacion": [
     { "que": "qué medir o registrar", "por_que": "qué hipótesis permite sostener o descartar" }
   ],
@@ -249,8 +317,18 @@ DIRECCIÓN DE LAS ESCALAS — si invertís el operador, el criterio pide lo
 contrario de lo que buscás:
   ${Object.entries(DIRECCION_ESCALA).map(([k, v]) => `${k}: ${v}`).join(' · ')}
 
-Entre 2 y 6 criterios. Cada uno con umbral real: un criterio sin umbral no se
-puede exigir y el sistema lo marca como pendiente para siempre.
+Entre 2 y 5 criterios POR FASE. Cada uno con umbral real: un criterio sin
+umbral no se puede exigir y el sistema lo marca como pendiente para siempre.
+
+La PRIMERA fase de cada región tiene que ser la estrategia que ya rige para
+esa región (está en el bloque de arriba). Apartarte de eso solo con
+"coincide_con_la_estrategia_que_rige": false y el motivo escrito. Las fases
+siguientes van en orden: ${ORDEN_ESTRATEGIA.join(' → ')}. No se saltean, y no
+se repite una fase ya pasada.
+
+Cubrí TODAS las regiones del bloque de arriba, incluso las que todavía no
+tienen estrategia fijada: para esas, proponé desde dónde arrancarías y decí
+qué dato falta para confirmarlo.
 
 EL UMBRAL SE PONE MIRANDO EL VALOR DE HOY, que está en el bloque de hechos.
 Si la prensión del lado afectado está al 67% del sano, pedir ≥90% para salir
@@ -259,6 +337,223 @@ la cumple y el paciente queda trabado. Escaloná: el umbral de cada fase tiene
 que ser alcanzable desde donde la persona está hoy, y el de la última fase es
 el del alta. Si la métrica figura como "sin medir", no inventes un umbral
 sobre ella: pedí la medición en "faltantes_evaluacion".`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LA ADUANA ENTRE EL PASO 1 Y EL PASO 2
+// ═══════════════════════════════════════════════════════════════════════════
+// Un pedido en el prompt no es una garantía: el modelo puede devolver una fase
+// de negocio, saltearse una región o poner un criterio sin umbral, y si eso
+// pasa desapercibido el plan sale mal y nadie sabe por qué. Esto lo revisa
+// ANTES de que llegue al constructor, y devuelve problemas en castellano para
+// que el clínico los vea en pantalla, no un error técnico.
+//
+// Devuelve siempre la misma forma: { ok, problemas, avisos, criterios }.
+// `criterios` ya viene aplanado y listo para guardar, cada uno con la región y
+// la fase a la que pertenece.
+
+const OPERADORES_VALIDOS = ['>=', '<=', '==', 'negativo', 'positivo'];
+
+export function validarPropuesta(salida, porRegion = []) {
+  const problemas = [], avisos = [], criterios = [];
+  const prop = salida?.propuesta_plan;
+
+  if (!prop || !Array.isArray(prop.regiones) || !prop.regiones.length) {
+    return { ok: false, problemas: ['El análisis no trajo propuesta de plan.'], avisos, criterios };
+  }
+
+  const esperadas = porRegion.map(r => r.region);
+  const traidas = prop.regiones.map(r => r.region);
+  esperadas.filter(r => !traidas.includes(r)).forEach(r => {
+    problemas.push(`Falta la propuesta para ${etiqueta(r) || r}: se evaluó esa región y el plan no la cubre.`);
+  });
+  traidas.filter(r => r && !esperadas.includes(r)).forEach(r => {
+    avisos.push(`La propuesta trae ${etiqueta(r) || r}, que no está entre las regiones evaluadas. Se ignora.`);
+  });
+
+  prop.regiones.forEach(reg => {
+    const nombre = etiqueta(reg.region) || reg.region || 'una región sin nombre';
+    const ctx = porRegion.find(r => r.region === reg.region);
+    const fases = Array.isArray(reg.fases) ? reg.fases : [];
+
+    if (!fases.length) { problemas.push(`${nombre}: la propuesta no trae ninguna fase.`); return; }
+
+    // La primera fase tiene que ser la estrategia que ya rige para esa región.
+    if (ctx?.estrategia) {
+      const primera = fases[0]?.fase;
+      if (primera !== ctx.estrategia) {
+        if (reg.coincide_con_la_estrategia_que_rige === false && (reg.por_que_me_aparto || '').trim()) {
+          avisos.push(`${nombre}: la propuesta arranca en ${etiqueta(primera) || primera} en vez de ${ctx.estrategiaLabel}. Motivo: "${reg.por_que_me_aparto}". Revisalo.`);
+        } else {
+          problemas.push(`${nombre}: la propuesta arranca en ${etiqueta(primera) || primera} pero la estrategia que rige es ${ctx.estrategiaLabel}, y no dio motivo.`);
+        }
+      }
+    }
+
+    let ultimoOrden = -1;
+    fases.forEach((f, i) => {
+      const quien = `${nombre}, fase ${i + 1}`;
+
+      if (esNegocio(f.fase)) {
+        problemas.push(`${quien}: "${f.fase}" es una fase comercial del Método, no una estrategia clínica.`);
+        return;
+      }
+      if (!esEstrategia(f.fase)) {
+        problemas.push(`${quien}: "${f.fase}" no es una estrategia clínica válida.`);
+        return;
+      }
+
+      const orden = ORDEN_ESTRATEGIA.indexOf(f.fase);
+      if (orden <= ultimoOrden) {
+        problemas.push(`${quien}: ${ESTRATEGIA[f.fase].label} viene después de una fase igual o más avanzada. Las fases no vuelven atrás ni se repiten.`);
+      }
+      ultimoOrden = orden;
+
+      if (!(f.objetivo || '').trim()) problemas.push(`${quien}: sin objetivo escrito.`);
+      const sem = Number(f.semanas_estimadas);
+      if (!Number.isFinite(sem) || sem <= 0) avisos.push(`${quien}: sin semanas estimadas.`);
+
+      const crs = Array.isArray(f.criterios) ? f.criterios : [];
+      if (crs.length < 2) {
+        problemas.push(`${quien}: ${crs.length === 0 ? 'no tiene criterios de avance' : 'tiene un solo criterio'}. Sin eso, el pase de fase se decide a ojo.`);
+      }
+      if (crs.length > 5) avisos.push(`${quien}: ${crs.length} criterios es mucho para una reevaluación corta.`);
+
+      crs.forEach((c, j) => {
+        const cual = `${quien}, criterio ${j + 1}`;
+        if (!EJES[c.eje]) { problemas.push(`${cual}: el eje "${c.eje}" no existe.`); return; }
+        if (!METRICAS[c.metrica]) { problemas.push(`${cual}: la métrica "${c.metrica}" no existe.`); return; }
+        if (!OPERADORES_VALIDOS.includes(c.operador)) {
+          problemas.push(`${cual}: el operador "${c.operador}" no se entiende.`);
+          return;
+        }
+        const pideNumero = c.operador === '>=' || c.operador === '<=' || c.operador === '==';
+        // OJO con el atajo: `Number(null)` es 0 y `Number('')` también, así que
+        // `Number.isFinite(Number(c.umbral))` daba TRUE para un criterio sin
+        // umbral. El criterio se guardaba como "≥ 0", que todo paciente cumple
+        // al instante: un pase de fase automático, que es peor que quedar
+        // trabado. Lo encontró el arnés el 08/12, no un paciente.
+        const vacio = c.umbral === null || c.umbral === undefined
+          || (typeof c.umbral === 'string' && c.umbral.trim() === '');
+        if (pideNumero && (vacio || !Number.isFinite(Number(c.umbral)))) {
+          // Es el problema que Manu reportó el 27/11 con otras palabras: un
+          // criterio sin umbral no se puede exigir y queda pendiente para
+          // siempre, que desde afuera se ve como un paciente estancado.
+          problemas.push(`${cual}: "${c.que || c.metrica}" no tiene umbral. Un criterio sin umbral no se puede exigir nunca.`);
+          return;
+        }
+        criterios.push({
+          ...c,
+          region: c.region || reg.region,
+          fase: f.fase,
+          origen: 'ia',
+        });
+      });
+    });
+  });
+
+  return { ok: problemas.length === 0, problemas, avisos, criterios };
+}
+
+// ─── LA REGLA DE PROTOCOLOS CLAROS, HECHA EXIGIBLE ────────────────────────
+// Manu, 08/12: "Todo esto con la regla de protocolos claros de terapia".
+// La vara: una sesión sirve si un fisio que no estuvo en la evaluación la
+// puede dar sin preguntar nada. Seis cosas por ejercicio, y seis de seis.
+//
+// Dos de las seis NO las pone la IA, y es a propósito:
+//   · el procedimiento sale de la biblioteca (si no está, el hueco se nombra)
+//   · el umbral de dolor sale de la dosis de la fase, que es determinista
+// Las otras cuatro las trae la IA y se revisan acá. Un ejercicio al que le
+// falte alguna se descarta: medio protocolo no es un protocolo, es una lista
+// de nombres — que es exactamente lo que Manu reportó del PDF.
+
+export const LAS_SEIS = [
+  { k: 'para_que',    label: 'Qué es y para qué se indica' },
+  { k: 'procedimiento', label: 'Cómo se hace', deLaBiblioteca: true },
+  { k: 'dosis',       label: 'La dosis completa' },
+  { k: 'dolor',       label: 'Hasta dónde puede doler', delSistema: true },
+  { k: 'progresa_si', label: 'Cómo progresa' },
+  { k: 'regresa_a',   label: 'Cómo regresa' },
+];
+
+const CAMPOS_DOSIS = ['series', 'reps', 'carga', 'descanso', 'frecuencia'];
+const lleno = (v) => v !== null && v !== undefined && String(v).trim() !== '';
+
+export function validarProtocoloClaro(salida, { dosisPorFase = {} } = {}) {
+  const problemas = [], avisos = [], completos = [], descartados = [], faltanEnBiblioteca = [];
+  const regiones = salida?.regiones || salida?.programa || [];
+
+  (Array.isArray(regiones) ? regiones : []).forEach(reg => {
+    const nombreReg = etiqueta(reg.region) || reg.region || 'región sin nombre';
+    (reg.fases || []).forEach(f => {
+      const etapas = Array.isArray(f.etapas) ? f.etapas : [];
+      if (!etapas.length) {
+        problemas.push(`${nombreReg}, fase ${etiqueta(f.fase) || f.fase}: no trae ninguna etapa.`);
+        return;
+      }
+      const dolorDeLaFase = dosisPorFase[f.fase]?.eva?.regla || null;
+      if (!dolorDeLaFase) {
+        avisos.push(`${nombreReg}, fase ${etiqueta(f.fase) || f.fase}: el sistema no tiene regla de dolor para esta fase.`);
+      }
+
+      etapas.forEach((et, i) => {
+        const donde = `${nombreReg} · ${etiqueta(f.fase) || f.fase} · etapa ${et.n || i + 1}`;
+        if (!lleno(et.nombre)) avisos.push(`${donde}: sin nombre.`);
+        const ejs = Array.isArray(et.ejercicios) ? et.ejercicios : [];
+        if (!ejs.length) { problemas.push(`${donde}: sin ejercicios.`); return; }
+
+        ejs.forEach(e => {
+          const falta = [];
+          const bib = ejercicioDeBiblioteca(e.id);
+          // `desc` es como lo guarda la biblioteca de rehab; los otros nombres
+          // son por si en algún momento se carga con otra forma. Supuse mal la
+          // primera vez y el validador descartaba TODOS los ejercicios: un
+          // control que rechaza todo es tan inútil como uno que acepta todo.
+          const procedimiento = bib?.desc || bib?.procedimiento || bib?.descripcion || '';
+
+          if (!lleno(e.para_que)) falta.push('para qué se indica en este caso');
+          if (!procedimiento) {
+            falta.push('el procedimiento');
+            faltanEnBiblioteca.push({ id: e.id, nombre: bib?.nombre || e.id, region: reg.region, fase: f.fase });
+          }
+          const d = e.dosis || {};
+          const sinDosis = CAMPOS_DOSIS.filter(k => !lleno(d[k]));
+          if (sinDosis.length) falta.push(`la dosis (${sinDosis.join(', ')})`);
+          if (!dolorDeLaFase) falta.push('hasta dónde puede doler');
+          if (!lleno(e.progresa_si)) falta.push('cómo progresa');
+          if (!lleno(e.regresa_a)) falta.push('cómo regresa');
+
+          if (falta.length) {
+            descartados.push({ id: e.id, nombre: bib?.nombre || e.id, region: reg.region, fase: f.fase, etapa: et.n || i + 1, falta });
+            problemas.push(`${donde} · "${bib?.nombre || e.id}": le falta ${falta.join(', ')}. No se prescribe así.`);
+            return;
+          }
+          completos.push({
+            ...e, region: reg.region, fase: f.fase, etapa: et.n || i + 1,
+            nombre: bib?.nombre || e.id, procedimiento, dolor: dolorDeLaFase,
+          });
+        });
+      });
+    });
+  });
+
+  return { ok: problemas.length === 0, problemas, avisos, completos, descartados, faltanEnBiblioteca };
+}
+
+// Los criterios de UNA fase de UNA región: esto es, exactamente, lo que la
+// reevaluación periódica de esa fase tiene que medir. No hay una segunda
+// lista que mantener, porque no existe una segunda lista.
+export function criteriosDeFase(validacion, region, fase) {
+  return (validacion?.criterios || []).filter(c => c.region === region && c.fase === fase);
+}
+
+// Lo que la reevaluación tiene que pedir, derivado de los criterios y de nada
+// más. Devuelve las métricas sin repetir, con lo que cada una necesita.
+export function reevaluacionDeFase(validacion, region, fase) {
+  // La lógica vive en fisioCriterios.js, al lado de las métricas. Acá estaba
+  // repetida: dos funciones derivando la misma lista, que es exactamente el
+  // patrón que este rediseño vino a sacar.
+  return medicionesQuePide(criteriosDeFase(validacion, region, fase));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -298,9 +593,28 @@ sobre ella: pedí la medición en "faltantes_evaluacion".`;
 export function promptEnriquecerPlan({
   plan, analisis = null, resumenDeterminista = '', regiones = [],
   ctxReglasTexto = '', ocupacion = '', deporte = '', objetivoPaciente = '',
-  soloRegion = null,
+  soloRegion = null, validacion = null,
 }) {
   const a = analisis || {};
+  // LA PROPUESTA YA VALIDADA (08/12). Antes el constructor volvía a proponer
+  // los criterios de avance, que el razonador ya había propuesto una página
+  // antes: dos sistemas inventando la misma cosa y quedándose con la segunda.
+  // Ahora los criterios VIENEN DE ACÁ y el constructor no los toca.
+  const prop = (validacion?.criterios || []).filter(c => !soloRegion || c.region === soloRegion);
+  const fasesPropuestas = (analisis?.propuesta_plan?.regiones || [])
+    .filter(r => !soloRegion || r.region === soloRegion);
+  const bloquePropuesta = fasesPropuestas.length ? fasesPropuestas.map(r =>
+    `REGIÓN "${r.region}"\n` + (r.fases || []).map(f => {
+      const crs = prop.filter(c => c.region === r.region && c.fase === f.fase);
+      return `  FASE "${f.fase}" · ${f.semanas_estimadas || '?'} semanas\n` +
+             `    objetivo: ${f.objetivo || '—'}\n` +
+             `    no hacer: ${(f.no_hacer || []).join(' · ') || '—'}\n` +
+             `    criterios de salida YA FIJADOS (no los toques, no los repitas):\n` +
+             (crs.length
+               ? crs.map(c => `      · ${c.que} — ${c.metrica}${c.ref ? ` (${c.ref})` : ''} ${c.operador} ${c.umbral}`).join('\n')
+               : '      (ninguno)');
+    }).join('\n')
+  ).join('\n\n') : '';
   const detalle = (plan?.fases_detalle || [])
     .filter(d => !soloRegion || d.region === soloRegion)
     .map(d => {
@@ -320,9 +634,18 @@ export function promptEnriquecerPlan({
 
   return `${soloRegion ? `TRABAJÁS SOLO SOBRE LA REGIÓN "${soloRegion}". Las demás regiones de este paciente las resuelve otra llamada: no las menciones ni las incluyas en tu respuesta.\n\n` : ''}El plan de rehabilitación de este paciente YA ESTÁ ARMADO por el motor clínico: el horizonte, las semanas, el reparto de fases y el presupuesto de sesiones ya están decididos según el tejido evaluado. Tu trabajo NO es rehacerlo.
 
-Tu trabajo es DOS cosas, y solo esas dos:
-  A) elegir qué ejercicios de la biblioteca van en cada fase de cada región, para ESTE caso
-  B) convertir los criterios de salida de cada fase, que hoy son frases sueltas, en criterios MEDIBLES con umbral
+Tu trabajo es UNO solo: DESARROLLAR la propuesta que el fisioterapeuta ya
+validó, hasta que cada sesión se pueda dar sin preguntarle nada a nadie.
+
+Eso quiere decir, por cada fase de cada región:
+  A) partirla en ETAPAS — los escalones de progresión dentro de la misma fase
+     (por ejemplo isométrico → isotónico lento → con carga). La fase cambia
+     por criterios medidos; la etapa cambia por tolerancia de la semana.
+  B) elegir qué ejercicios de la biblioteca van en cada etapa, para ESTE caso
+  C) prescribir la DOSIS de cada uno, y cómo progresa y cómo regresa
+
+LO QUE NO TENÉS QUE HACER: proponer criterios de avance. Ya están fijados y te
+los paso abajo. Si los repetís o los cambiás, se descartan.
 
 ${'='.repeat(70)}
 EL PLAN QUE YA EXISTE — NO CAMBIES SEMANAS, FASES NI CANTIDADES
@@ -336,6 +659,12 @@ ${a.lectura_global ? `ANÁLISIS CLÍNICO YA VALIDADO POR EL FISIOTERAPEUTA
 LECTURA GLOBAL: ${a.lectura_global}
 ${hip ? `HIPÓTESIS:\n${hip}` : ''}
 ${(a.no_dejar_pasar || []).length ? `NO DEJAR PASAR: ${a.no_dejar_pasar.map(x => x.que).join(' · ')}` : ''}
+${'='.repeat(70)}
+` : ''}
+${bloquePropuesta ? `${'='.repeat(70)}
+LA PROPUESTA QUE VALIDÓ EL FISIOTERAPEUTA — DESARROLLÁ ESTO
+${'='.repeat(70)}
+${bloquePropuesta}
 ${'='.repeat(70)}
 ` : ''}
 HECHOS DEL PACIENTE
@@ -368,23 +697,31 @@ Respondé ÚNICAMENTE con este JSON:
       "fases": [
         {
           "fase": "proteccion" | "carga_progresiva" | "retorno_funcion",
-          "ejercicios": [
-            { "id": "el id EXACTO de la biblioteca", "param": "series×reps · descanso · RPE o hold", "nota": "el ajuste para ESTE paciente, o vacío" }
-          ],
-          "criterios": [
+          "etapas": [
             {
-              "eje": "dolor" | "neural" | "rom" | "fuerza" | "funcion" | "carga" | "clinico",
-              "que": "qué se mide, en palabras, como se lee en el informe del paciente",
-              "metrica": "una de las de abajo",
-              "ref": "según lo que pida la métrica",
-              "lado": "derecho" | "izquierdo" | "bilateral" | null,
-              "operador": ">=" | "<=" | "==" | "negativo",
-              "umbral": número,
-              "porque": "por qué ESTE criterio en ESTE caso, 1 línea",
-              "obligatorio": true
+              "n": 1,
+              "nombre": "el escalón en 2-4 palabras (ej: Isométrico analgésico)",
+              "semanas": número,
+              "que_cambia": "qué habilita pasar a la etapa siguiente, en términos de tolerancia de la semana",
+              "ejercicios": [
+                {
+                  "id": "el id EXACTO de la biblioteca",
+                  "para_que": "qué busca en ESTE paciente, 1 línea. NO describas cómo se hace: el procedimiento sale de la biblioteca",
+                  "dosis": {
+                    "series": número,
+                    "reps": "repeticiones o tiempo de sostenimiento (ej: 10 o '30-45 seg')",
+                    "tempo": "la cadencia (ej: '3 seg excéntrico') o vacío si no aplica",
+                    "carga": "con qué resistencia, en términos que el paciente entienda",
+                    "descanso": "entre series",
+                    "frecuencia": "cuántas veces por semana"
+                  },
+                  "progresa_si": "qué tiene que pasar para subirle la carga o pasarlo de etapa",
+                  "regresa_a": "la versión más fácil a la que se vuelve si no lo tolera"
+                }
+              ]
             }
           ],
-          "porque_estos_ejercicios": "1-2 líneas: qué buscás en esta fase de esta región"
+          "porque_estas_etapas": "1-2 líneas: por qué ese reparto en esta fase de esta región"
         }
       ]
     }
@@ -407,9 +744,21 @@ DIRECCIÓN DE LAS ESCALAS — con el operador invertido el criterio pide lo
 contrario de lo que buscás:
   ${Object.entries(DIRECCION_ESCALA).map(([k, v]) => `${k}: ${v}`).join(' · ')}
 
-Entre 2 y 4 criterios por fase, y entre 4 y 8 ejercicios por fase. Cada
-criterio con umbral real: uno sin umbral no se puede exigir y el sistema lo
-marca pendiente para siempre.
+Entre 1 y 3 etapas por fase, y entre 3 y 6 ejercicios por etapa. No repitas
+los criterios: ya están fijados arriba.
+
+LA REGLA DE PROTOCOLOS CLAROS DE TERAPIA
+Una sesión sirve si un fisio que no estuvo en la evaluación la puede dar sin
+preguntarte nada. Por eso cada ejercicio prescrito tiene que salir con las
+seis cosas, y seis de seis:
+  1. qué es y para qué se indica EN ESTE CASO  → tu campo "para_que"
+  2. cómo se hace, con la posición              → lo pone la biblioteca, no vos
+  3. la dosis completa                          → tu campo "dosis", entero
+  4. hasta dónde puede doler                    → lo pone el sistema por fase
+  5. cómo progresa                              → tu campo "progresa_si"
+  6. cómo regresa si no lo tolera               → tu campo "regresa_a"
+Si dejás uno vacío, ese ejercicio se descarta: medio protocolo no es un
+protocolo, es una lista de nombres.
 
 UNA FASE DE PROTECCIÓN NO ES UNA FASE DE CARGA CON MENOS PESO. En protección
 se baja la irritabilidad sin descondicionar: isométricos, movilidad, control.
@@ -425,7 +774,11 @@ se entrena la demanda real de la persona. Elegí en consecuencia.`;
 // Esto escribe adentro de `fases_detalle`, que es lo que esa pantalla ya
 // dibuja y deja editar, y respeta la forma que el motor ya usa para que la
 // grilla, el puente con el gimnasio y el PDF sigan andando sin cambios.
-export function fusionarPlanConIA(plan, salida, regiones = [], soloRegion = null) {
+// `validacion` es lo que devolvió validarPropuesta() en el paso 1. Los
+// criterios salen DE AHÍ y no de la salida del constructor: el constructor
+// ya no los propone. Si no viene, se conserva lo que hubiera, para no
+// borrar criterios de un plan viejo al reenriquecerlo.
+export function fusionarPlanConIA(plan, salida, regiones = [], soloRegion = null, validacion = null) {
   if (!plan || !salida) return { plan, cambios: 0, fantasmas: [], avisos: ['Sin salida de la IA: el plan queda como lo armó el motor'] };
 
   const validos = new Set();
@@ -453,23 +806,45 @@ export function fusionarPlanConIA(plan, salida, regiones = [], soloRegion = null
         const fia = porFase.get(f.fase);
         if (!fia) { avisos.push(`Sin propuesta para ${d.region} en fase ${f.fase}`); return f; }
 
-        // Los ejercicios: solo los que existen de verdad.
-        const ejercicios = (fia.ejercicios || []).map(e => {
+        // Los ejercicios vienen ADENTRO de sus etapas (08/12). Se aplanan para
+        // que la grilla, el puente con el gimnasio y el PDF sigan leyendo una
+        // lista, pero cada uno recuerda a qué etapa pertenece.
+        const crudos = Array.isArray(fia.etapas) && fia.etapas.length
+          ? fia.etapas.flatMap(et => (et.ejercicios || []).map(e => ({ ...e, _etapa: et.n, _etapaNombre: et.nombre })))
+          : (fia.ejercicios || []);   // forma vieja, por si queda un plan a medio migrar
+
+        const ejercicios = crudos.map(e => {
           if (!validos.has(e.id)) { fantasmas.push({ id: e.id, region: d.region, fase: f.fase }); return null; }
           const cat = ejercicioDeBiblioteca(e.id);
+          const dz = e.dosis || {};
           return {
             id: e.id, nombre: cat?.nombre || e.id, origen: 'ia',
             fase: f.fase, region: d.region,
-            param: e.param || cat?.param || '',
+            etapa: e._etapa || null, etapaNombre: e._etapaNombre || '',
+            // Las seis cosas de la regla de protocolos claros, cada una en su
+            // campo. `param` se arma a partir de la dosis para que lo que ya
+            // leía esa clave siga andando.
+            paraQue: e.para_que || '',
+            procedimiento: cat?.desc || '',
+            dosis: dz,
+            param: [dz.series && dz.reps ? `${dz.series}×${dz.reps}` : '', dz.tempo, dz.carga, dz.descanso, dz.frecuencia]
+                     .filter(Boolean).join(' · ') || e.param || cat?.param || '',
+            progresaSi: e.progresa_si || '',
+            regresaA: e.regresa_a || '',
             notas: e.nota || '',
           };
         }).filter(Boolean);
+
+        // Los criterios de ESTA fase de ESTA región salen del paso 1.
+        const crsDelPaso1 = validacion
+          ? (validacion.criterios || []).filter(c => c.region === d.region && c.fase === f.fase)
+          : null;
 
         // Si no sobrevivió ninguno, se deja lo del motor antes que una fase
         // vacía: una fase sin ejercicios no se puede dar en sala.
         if (!ejercicios.length) {
           avisos.push(`${d.region} / ${f.fase}: ningún ejercicio de la IA era válido, queda lo del catálogo`);
-          return { ...f, criterios_ia: fia.criterios || [], porque: fia.porque_estos_ejercicios || '' };
+          return { ...f, criterios: crsDelPaso1 || f.criterios_medibles || [], porque: fia.porque_estas_etapas || fia.porque_estos_ejercicios || '' };
         }
         cambios++;
         return {
@@ -479,8 +854,11 @@ export function fusionarPlanConIA(plan, salida, regiones = [], soloRegion = null
           // respaldo legible si alguien borra los criterios medibles, y es lo
           // que la pantalla venía mostrando.
           criterios_texto: f.criterios || [],
-          criterios: fia.criterios || [],
-          porque: fia.porque_estos_ejercicios || '',
+          criterios: crsDelPaso1 || fia.criterios || [],
+          etapas: (fia.etapas || []).map(et => ({
+            n: et.n, nombre: et.nombre || '', semanas: et.semanas || null, queCambia: et.que_cambia || '',
+          })),
+          porque: fia.porque_estas_etapas || fia.porque_estos_ejercicios || '',
         };
       }),
     };

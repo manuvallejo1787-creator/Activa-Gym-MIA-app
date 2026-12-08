@@ -87,7 +87,9 @@ async function callClaude(userPrompt, maxTokens = 2000, tarea = null, topeSeg = 
 // viven afuera para que se puedan probar sin montar React: los arneses
 // qa/fisioCriterios.mjs y qa/fisioRazonamiento.mjs los ejercitan directo.
 import { promptAnalisisClinico, promptEnriquecerPlan,
-         fusionarPlanConIA } from "./fisioRazonamiento.js";
+         fusionarPlanConIA, validarPropuesta, validarProtocoloClaro } from "./fisioRazonamiento.js";
+import { DOSIS_FASE } from "./planClinicoMotor.js";
+import { resolverTodasLasRegiones } from "./evaluacion.js";
 
 // ─── COLORES / ESTILOS ────────────────────────────────────────────────────────
 const AI = "#6D28D9";  // violeta IA
@@ -280,10 +282,19 @@ export function AIRazonadorClinico({
       const data = await callClaude(promptAnalisisClinico({
         resumenDeterminista, regiones: regs,
         testsEsp: evaluacion?.testsEsp || {},
-        faseRehabActual: evaluacion?.faseRehab || '',
+        // Por región, no una fase para toda la evaluación. Cada región lleva
+        // su tejido, hace cuánto empezó, su fase y su estrategia: el razonador
+        // ya no tiene que deducir nada de eso, y no puede volver a recibir una
+        // fase comercial donde espera una estrategia clínica.
+        porRegion: resolverTodasLasRegiones(evaluacion || {}),
         historial, ctxReglasTexto: ctxReglas(reglas, 'rehab'),
       }), 4000, 'razonamiento_clinico', 150);
-      setAnalisis(data);
+      // LA ADUANA. Un pedido en el prompt no es una garantía: el modelo puede
+      // devolver una fase comercial, saltearse una región o poner un criterio
+      // sin umbral. Se revisa acá, en castellano, antes de que el constructor
+      // lo use — no después, con el plan ya armado.
+      const v = validarPropuesta(data, resolverTodasLasRegiones(evaluacion || {}));
+      setAnalisis({ ...data, _validacion: v });
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
@@ -306,6 +317,9 @@ export function AIRazonadorClinico({
         const salida = await callClaude(promptEnriquecerPlan({
           plan: acumulado, analisis, resumenDeterminista, regiones: regs,
           soloRegion: region,
+          // La propuesta ya validada: de ahí salen los criterios, y el
+          // constructor tiene prohibido re-proponerlos.
+          validacion: analisis?._validacion || null,
           ocupacion: evaluacion?.ocupacion || '', deporte: evaluacion?.deporte || '',
           objetivoPaciente: evaluacion?.objetivo || '',
           ctxReglasTexto: ctxReglas(reglas, 'rehab'),
@@ -313,10 +327,15 @@ export function AIRazonadorClinico({
         // La fusión descarta los ejercicios inventados ANTES de mostrar nada:
         // un id que no existe es un fisio abriendo la ficha y no encontrando
         // el ejercicio, con el paciente adelante.
-        const r = fusionarPlanConIA(acumulado, salida, regs, region);
+        // LA REGLA DE PROTOCOLOS CLAROS, revisada antes de fundir nada: un
+        // ejercicio al que le falte alguna de las seis no se prescribe. Medio
+        // protocolo no es un protocolo, es una lista de nombres — que es lo
+        // que Manu reportó del PDF.
+        const pc = validarProtocoloClaro(salida, { dosisPorFase: DOSIS_FASE });
+        const r = fusionarPlanConIA(acumulado, salida, regs, region, analisis?._validacion || null);
         acumulado = r.plan; cambios += r.cambios;
         fantasmas = [...fantasmas, ...r.fantasmas];
-        avisos = [...avisos, ...r.avisos];
+        avisos = [...avisos, ...r.avisos, ...pc.problemas, ...pc.avisos];
       }
       setFusion({ plan: acumulado, cambios, fantasmas, avisos });
       setPaso(2);

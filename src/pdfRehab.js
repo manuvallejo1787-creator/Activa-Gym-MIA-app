@@ -146,15 +146,44 @@ export function informeRehabHTML({
           </div>
           ${f.objetivo ? `<div style="font-size:10px;color:#555;margin-top:2px">${esc(f.objetivo)}</div>` : ''}
           ${f.porque ? `<div style="font-size:9px;color:#1D4ED8;font-style:italic;margin-top:2px">${esc(f.porque)}</div>` : ''}
-          ${(f.ejercicios || []).map(e => {
-            const ex = ejercicioDeBiblioteca(e.id);
-            return `<div style="margin:4px 0 4px 6px">
-              <div style="font-size:10px"><strong>${esc(ex ? ex.nombre : (e.nombre || nombreDeEjercicio(e.id)))}</strong>
-                ${e.param ? `<span style="color:${nav};font-weight:700"> · ${esc(e.param)}</span>` : ''}</div>
-              ${ex?.desc ? `<div style="font-size:9px;color:#666;line-height:1.45">${esc(ex.desc)}</div>` : ''}
-              ${e.notas ? `<div style="font-size:9px;color:#1D4ED8">Para este paciente: ${esc(e.notas)}</div>` : ''}
-            </div>`;
-          }).join('')}
+          ${(() => {
+            // LA REGLA DE PROTOCOLOS CLAROS, IMPRESA (08/12/2026)
+            // Manu reportó que el PDF "no brinda información adecuada ni
+            // suficiente". Era cierto: salía el nombre del ejercicio, su
+            // procedimiento y poco más. Un fisio que no estuvo en la
+            // evaluación no podía dar la sesión sin preguntar.
+            // Ahora salen las seis: qué es y para qué, cómo se hace, la dosis,
+            // hasta dónde puede doler, cómo progresa y cómo regresa.
+            const ejs = f.ejercicios || [];
+            // Los ejercicios vienen con su etapa; se agrupan para que la hoja
+            // se lea como se da la sesión, escalón por escalón.
+            const porEtapa = new Map();
+            ejs.forEach(e => {
+              const k = e.etapa || 0;
+              if (!porEtapa.has(k)) porEtapa.set(k, { n: k, nombre: e.etapaNombre || '', ejs: [] });
+              porEtapa.get(k).ejs.push(e);
+            });
+            const dolorFase = f.dosis?.eva?.regla || '';
+            return [...porEtapa.values()].sort((a, b) => a.n - b.n).map(et => `
+              ${et.n ? `<div style="font-size:9.5px;font-weight:800;color:${nav};margin:7px 0 2px">Etapa ${esc(et.n)}${et.nombre ? ` · ${esc(et.nombre)}` : ''}</div>` : ''}
+              ${et.ejs.map(e => {
+                const ex = ejercicioDeBiblioteca(e.id);
+                const d = e.dosis || {};
+                const dosisTexto = [d.series && d.reps ? `${d.series}×${d.reps}` : '', d.tempo, d.carga, d.descanso, d.frecuencia]
+                  .filter(Boolean).join(' · ') || e.param || ex?.param || '';
+                return `<div style="margin:5px 0 7px 6px;border-left:2px solid #E5E7EB;padding-left:8px">
+                  <div style="font-size:10px"><strong>${esc(ex ? ex.nombre : (e.nombre || nombreDeEjercicio(e.id)))}</strong></div>
+                  ${e.paraQue ? `<div style="font-size:9px;color:#374151;line-height:1.45"><b>Para qué:</b> ${esc(e.paraQue)}</div>` : ''}
+                  ${ex?.desc ? `<div style="font-size:9px;color:#666;line-height:1.45"><b>Cómo se hace:</b> ${esc(ex.desc)}</div>` : ''}
+                  ${dosisTexto ? `<div style="font-size:9px;color:${nav};font-weight:700"><b style="font-weight:700">Dosis:</b> ${esc(dosisTexto)}</div>` : ''}
+                  ${dolorFase ? `<div style="font-size:9px;color:#92400E;line-height:1.45"><b>Hasta dónde puede doler:</b> ${esc(dolorFase)}</div>` : ''}
+                  ${e.progresaSi ? `<div style="font-size:9px;color:#15803D;line-height:1.45"><b>Progresa si:</b> ${esc(e.progresaSi)}</div>` : ''}
+                  ${e.regresaA ? `<div style="font-size:9px;color:#B45309;line-height:1.45"><b>Si no lo tolera:</b> ${esc(e.regresaA)}</div>` : ''}
+                  ${e.notas ? `<div style="font-size:9px;color:#1D4ED8">Para este paciente: ${esc(e.notas)}</div>` : ''}
+                </div>`;
+              }).join('')}`).join('');
+          })()}
+          ${f.queCambia ? `<div style="font-size:9px;color:#6B7280;margin-top:3px"><em>${esc(f.queCambia)}</em></div>` : ''}
           ${tablaCriterios((f.criterios || []).filter(c => c && typeof c === 'object' && c.umbral !== undefined), 'Para salir de esta fase')}
           ${(f.criterios_texto || []).length ? `<div style="font-size:9px;color:#777;margin-top:3px"><em>Criterios del protocolo: ${esc(f.criterios_texto.join(' · '))}</em></div>` : ''}
         </div>`).join('')}
@@ -230,4 +259,110 @@ ${analisis?.advertencia ? `<div style="font-size:9px;color:#666;font-style:itali
 
 ${footerHTML({ pieTexto: `Hipótesis de trabajo fisioterapéutica, no diagnóstico médico · ${new Date().toLocaleDateString('es-UY')}` })}
 <script>window.onload=()=>{window.print()}<\/script></body></html>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EL ALTA CLÍNICA — QUÉ SE TRABAJÓ Y QUÉ SE LOGRÓ
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu, 08/12: "un informe en PDF con el alta clínico de todo lo trabajado y
+// logrado durante el plan."
+//
+// LA DECISIÓN QUE DEFINE ESTE DOCUMENTO
+// Un alta que solo dice lo que salió bien no es un alta, es un folleto. Acá
+// van las tres cosas, y las tres con su número:
+//
+//   · lo que se logró      — con el valor del primer día al lado, o no es un logro
+//   · lo que quedó corto   — el criterio que no llegó, y a qué distancia quedó
+//   · lo que no se midió   — que NO es lo mismo que lo anterior
+//
+// La tercera columna es la que nadie quiere imprimir y la que más protege: si
+// la prensión nunca se midió, el alta no puede decir que se recuperó. Decirlo
+// es lo que permite que el gimnasio lo agende en vez de darlo por bueno.
+
+import { REGIONES_LIST } from './fisioMedidas.js';
+const etiquetaRegion = (k) => REGIONES_LIST.find(r => r.k === k)?.label || k || '';
+
+const ESTADO_ALTA = {
+  cumplido:    { label: 'Logrado',      color: '#15803D', bg: '#F0FDF4' },
+  no_cumplido: { label: 'Quedó corto',  color: '#B45309', bg: '#FFFBEB' },
+  pendiente:   { label: 'Sin medir',    color: '#6B7280', bg: '#F9FAFB' },
+};
+
+export function informeAltaHTML({
+  paciente = {}, plan = {}, resumenes = [], continuidad = null,
+  fechaAlta = null, sesionesHechas = null, evalInicial = null, evalFinal = null,
+  observaciones = '', centro = 'FisioActiva Colonia',
+} = {}) {
+  const nombre = [paciente.nombre, paciente.apellido].filter(Boolean).join(' ') || 'Paciente';
+
+  const filasDe = (estado) => (resumenes || []).flatMap(r =>
+    (r.criteriosEvaluados || []).filter(c => c.estado === estado).map(c => ({ ...c, region: r.region })));
+
+  const bloque = (estado, titulo, vacio) => {
+    const filas = filasDe(estado);
+    const E = ESTADO_ALTA[estado];
+    return `
+    <div style="border:1px solid #E5E7EB;border-left:3px solid ${E.color};border-radius:8px;padding:12px 14px;margin-bottom:10px;background:${E.bg}">
+      <div style="font-size:11px;font-weight:800;color:${E.color};text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px">${esc(titulo)}</div>
+      ${filas.length ? filas.map(c => `
+        <div style="font-size:10px;line-height:1.5;margin-bottom:5px">
+          <strong>${esc(c.que || c.metrica)}</strong>
+          <span style="color:#6B7280"> · ${esc(etiquetaRegion(c.region))}</span>
+          <div style="color:#374151">${esc(c.detalle || '')}</div>
+        </div>`).join('')
+        : `<div style="font-size:10px;color:#9CA3AF">${esc(vacio)}</div>`}
+    </div>`;
+  };
+
+  const porRegion = (resumenes || []).map(r => `
+    <div style="border:1px solid #E5E7EB;border-radius:8px;padding:12px 14px;margin-bottom:9px">
+      <div style="font-size:12px;font-weight:800">${esc(etiquetaRegion(r.region))}</div>
+      ${r.tejido ? `<div style="font-size:10px;color:#6B7280">${esc(r.tejido)}</div>` : ''}
+      ${r.faseLabel ? `<div style="font-size:10px;color:#374151;margin-top:4px">Última fase trabajada: <strong>${esc(r.faseLabel)}</strong>${r.semanaActual ? ` · semana ${esc(r.semanaActual)}${r.semanasTotales ? ` de ${esc(r.semanasTotales)}` : ''}` : ''}</div>` : ''}
+      ${(r.ejercicios || []).length ? `<div style="font-size:9.5px;color:#6B7280;margin-top:5px"><b>Se trabajó con:</b> ${esc(r.ejercicios.map(e => e.nombre).join(' · '))}</div>` : ''}
+      ${(r.ejercicios || []).filter(e => e.param).length ? `<div style="font-size:9.5px;color:#374151;margin-top:3px"><b>Dosis a la que llegó:</b> ${esc(r.ejercicios.filter(e => e.param).map(e => `${e.nombre} ${e.param}`).join(' · '))}</div>` : ''}
+    </div>`).join('');
+
+  const sigue = continuidad && (continuidad.objetivos || []).length ? `
+    <div style="border:1px solid #0F766E;border-radius:8px;padding:12px 14px;margin-bottom:10px;background:#F0FDFA">
+      <div style="font-size:11px;font-weight:800;color:#0F766E;text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px">Qué sigue en el gimnasio</div>
+      ${continuidad.objetivos.map(o => `<div style="font-size:10px;line-height:1.5;margin-bottom:4px">
+        <strong>${esc(o.que)}</strong> <span style="color:#6B7280">· ${esc(o.regionLabel || o.region)}</span>
+        <div style="color:#374151">Hoy ${esc(o.valorHoy)} · objetivo ${esc(o.objetivo)}</div></div>`).join('')}
+      <div style="font-size:9px;color:#6B7280;margin-top:6px">Esto pasa al plan de entrenamiento como objetivo medible. No se vuelve a testear lo que ya está logrado.</div>
+    </div>` : '';
+
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<title>Alta clínica — ${esc(nombre)}</title>
+<style>*{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:28px;color:#1a1a1a}
+h1{font-size:20px;margin:0 0 2px}.sub{font-size:11px;color:#666;margin-bottom:18px}
+h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#6B7280;margin:16px 0 8px}</style></head><body>
+
+<h1>Alta clínica</h1>
+<div class="sub">${esc(nombre)} · ${esc(centro)}${fechaAlta ? ` · ${esc(fechaAlta)}` : ''}${sesionesHechas ? ` · ${esc(sesionesHechas)} sesiones realizadas` : ''}</div>
+
+<h2>Lo que se trabajó</h2>
+${porRegion || '<div style="font-size:10px;color:#9CA3AF">Sin regiones registradas en el plan.</div>'}
+
+<h2>Lo que se logró, lo que quedó y lo que no se midió</h2>
+${bloque('cumplido', 'Logrado', 'Ningún criterio quedó registrado como logrado.')}
+${bloque('no_cumplido', 'Quedó corto', 'Ninguno quedó corto.')}
+${bloque('pendiente', 'Sin medir', 'Todo lo que había que medir se midió.')}
+
+${sigue}
+
+${observaciones ? `<h2>Observaciones del profesional</h2>
+<div style="font-size:10.5px;line-height:1.6;color:#374151;white-space:pre-wrap">${esc(observaciones)}</div>` : ''}
+
+<div style="font-size:9px;color:#9CA3AF;line-height:1.5;margin-top:18px;border-top:1px solid #F3F4F6;padding-top:10px">
+"Sin medir" no quiere decir que esté mal: quiere decir que no hay dato. Lo que figura ahí queda agendado,
+no dado por bueno.
+</div>
+
+<div style="display:flex;gap:28px;margin-top:26px">
+  <div style="flex:1;border-top:1px solid #9CA3AF;padding-top:5px;font-size:10px;color:#6B7280">Firma del profesional</div>
+  <div style="flex:1;border-top:1px solid #9CA3AF;padding-top:5px;font-size:10px;color:#6B7280">Fecha</div>
+</div>
+
+</body></html>`;
 }

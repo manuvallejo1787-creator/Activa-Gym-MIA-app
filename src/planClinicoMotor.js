@@ -21,6 +21,9 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { FASES_REHAB, generarProtocoloRehab } from "./criterios.js";
+// El vocabulario de fases vive en UN solo archivo. Los plazos por tejido y
+// la traducción al catálogo se MUDARON ahí: acá no se vuelven a definir.
+import { PLAZOS_TEJIDO, claveCatalogo } from "./fases.js";
 
 // ─── Catálogo de ejercicios de rehabilitación por región y fase clínica ───
 // Movido desde FisioActiva.jsx para romper el ciclo de imports
@@ -48,44 +51,13 @@ export const HORIZONTES = {
     uso: 'Tendinopatías crónicas, post-quirúrgicos, cartílago, retorno deportivo completo.' },
 };
 
-// ─── Plazos biológicos de referencia por tejido ────────────────────────────
-// Rangos orientativos de reparación/remodelación tisular. NO son garantías
-// clínicas: son el piso biológico por debajo del cual un plan no es realista.
-// Se usan para proponer el horizonte y detectar contradicciones.
-export const PLAZOS_TEJIDO = [
-  { re: /tendin|tendón|tendon|epicondil|epitrocle|aquiles|rotulian|supraespinoso|manguito/i,
-    semanas: [12, 24], horizonte: 'largo',
-    nota: 'Tejido tendinoso: la remodelación del colágeno requiere carga progresiva sostenida. 12 semanas es el piso, no la meta.' },
-  { re: /post[- ]?quir|cirug|operad|reconstru|ligamentoplast|lca|menisc/i,
-    semanas: [24, 48], horizonte: 'largo',
-    nota: 'Post-quirúrgico: el plazo lo fija el protocolo del cirujano y la maduración del injerto, no la evolución sintomática.' },
-  { re: /cartílag|cartilag|condral|condropat|artrosis|artros/i,
-    semanas: [12, 24], horizonte: 'largo',
-    nota: 'Cartílago: capacidad de reparación muy limitada. El objetivo es tolerancia a la carga, no curación estructural.' },
-  { re: /ligament|esguince|inestabil/i,
-    semanas: [6, 12], horizonte: 'medio',
-    nota: 'Ligamento: reparación en 6-12 semanas según grado. La propiocepción se trabaja desde el inicio.' },
-  { re: /radiculopat|neuropat|nervio|neural|compresión radicular|ciátic|ciatic|túnel|tunel/i,
-    semanas: [8, 16], horizonte: 'medio',
-    nota: 'Tejido nervioso: la regeneración axonal avanza ~1 mm/día. Si hay déficit motor, el plazo se alarga.' },
-  { re: /muscul|desgarro|contractura|distensión|distension|elongaci/i,
-    semanas: [3, 6], horizonte: 'medio',
-    nota: 'Músculo: buena vascularización, reparación en 3-6 semanas según grado. Retorno guiado por criterios, no por calendario.' },
-  { re: /bursi|sinovi|capsuli|inflamat/i,
-    semanas: [4, 8], horizonte: 'medio',
-    nota: 'Proceso inflamatorio: el control de síntomas es rápido, pero hay que resolver la causa mecánica o recidiva.' },
-  { re: /fractur|óse|ose|estrés|estres/i,
-    semanas: [8, 16], horizonte: 'medio',
-    nota: 'Hueso: consolidación en 6-12 semanas; la carga progresiva posterior suma varias semanas más.' },
-  { re: /fasci|plantar/i,
-    semanas: [8, 16], horizonte: 'medio',
-    nota: 'Fascia: respuesta lenta a la carga. Los plazos cortos suelen terminar en recidiva.' },
-];
+// Los plazos biológicos por tejido estaban acá duplicados. Ahora se importan
+// de fases.js, que es el único archivo que define vocabulario de fases.
 
-// Fases clínicas ↔ claves del catálogo de ejercicios PROT_SESION
-export const FASE_A_PROT = { proteccion: 'aguda', carga_progresiva: 'subaguda', retorno_funcion: 'cronica' };
-// El mapa inverso, `PROT_A_FASE`, estaba acá y no lo usaba nadie: la
-// traducción sólo se hace en un sentido. Lo detectó `npm run salud`.
+
+// FASE_A_PROT estaba acá: traducía estrategia → clave del catálogo sin avisar
+// cuando le llegaba cualquier otra cosa. Lo reemplaza claveCatalogo() de
+// fases.js, que con una fase de negocio lanza error en vez de devolver vacío.
 
 // Parámetros de dosificación por fase clínica.
 // Referencias habituales: isometría analgésica 30-45 s en fase aguda;
@@ -236,7 +208,9 @@ export function repartirFases({ semanas = 12, eva = null, romPct = null, faseIni
 export function prescribirEjercicios({ region, fase, protSesion = {}, custom = [] }) {
   const regionKey = (region || '').replace(/\s+/g, '_');
   const prot = protSesion[regionKey] || protSesion[region] || {};
-  const claveProt = FASE_A_PROT[fase] || 'subaguda';
+  // Si acá llega `restaura`, claveCatalogo lanza error. Antes caía en el
+  // 'subaguda' por defecto y el plan salía con la fase equivocada en silencio.
+  const claveProt = claveCatalogo(fase);
   const base = (prot[claveProt] || []).map((nombre, i) => ({
     id: `prot_${region}_${fase}_${i}`, nombre, origen: 'catálogo', fase, region,
   }));

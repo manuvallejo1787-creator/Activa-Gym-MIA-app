@@ -5,9 +5,11 @@ import { FASES_METODO, generarCriteriosPersonalizados, checkCriteriosAvance, get
 import PoseROM from "./PoseROM.jsx";
 import { getPrintCSS } from "./printStyles.js";
 import DateInput from "./DateInput.jsx";
-import { useFisioPacientes, useSesionesClinicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId } from "./db.js";
+import { useFisioPacientes, useSesionesClinicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId, useIncidencias} from "./db.js";
 import PlanClinico from "./PlanClinico.jsx";
-import { FASE_A_PROT, prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
+import { prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
+import { normalizarEstrategia } from "./fases.js";
+import { RANGOS_LESION, resolverRegion } from "./evaluacion.js";
 import { AIAnalisisEvaluacion } from "./AIActiva.jsx";
 import { IRRADIACION, IRRADIACION_LABEL, semaforoDeCarga } from "./fisioCriterios.js";
 // Las medidas y el serializador de la evaluación se mudaron a su propio archivo
@@ -155,6 +157,9 @@ const emptyEval=()=>({
   // columna de la base, el PDF y el trigger); `regiones` es la lista real.
   regiones:['lumbar'],
   tejidos:{},           // { [region]: tejidoSospechado }
+  rangosLesion:{},      // { [region]: 'menos_1_semana' | ... | 'no_se' }
+  estrategias:{},       // { [region]: estrategia elegida a mano por el clínico }
+  motivosDesacople:{},  // { [region]: por qué se apartó de la propuesta }
   tejidoSospechado:'',avanzadoManual:false,
   motivo:'',evolucion:'',antecedentes:'',medicacion:'',ocupacion:'',deporte:'',objetivo:'',historialLesional:'',
   redFlags:{},eva_reposo:'',eva_movimiento:'',
@@ -253,7 +258,9 @@ function SesionClienteComp({ paciente, reglas=[], planesClinicos=[] }) {
   const regionActual = (ultimaEval?.region || paciente?.region || 'lumbar').toLowerCase();
 
   // ── Auto-cargar ejercicios del protocolo según región y fase ─────────────
-  const protocoloEjercicios = useMemo(() => {
+  // `protocoloInfo` trae { ejercicios, aviso }. `protocoloEjercicios` es la
+  // lista sola, que es lo que miran los cinco lugares que ya existían.
+  const protocoloInfo = useMemo(() => {
     // FIX: acá se consultaba PROT_SESION con `faseActual`, que es la fase de
     // NEGOCIO (restaura/activa/potencia/rinde), cuando las claves del catálogo
     // son las fases CLÍNICAS (aguda/subaguda/cronica). prot['restaura'] nunca
@@ -261,11 +268,20 @@ function SesionClienteComp({ paciente, reglas=[], planesClinicos=[] }) {
     // un solo ejercicio desde que se escribió.
     const regionKey = regionActual.replace(/\s+/g,'_');
     const prot = PROT_SESION[regionKey] || PROT_SESION[regionActual] || {};
-    const faseClinica = ultimaEval?.faseRehab || 'proteccion';
-    const clave = FASE_A_PROT[faseClinica] || 'subaguda';
-    const ejercs = prot[clave] || [];
-    return ejercs.map((nombre, i) => ({ id: 'prot_' + i, nombre, activo: true, editado: false, fase: faseClinica }));
+    // La traducción estrategia → clave del catálogo vive en fases.js y en
+    // ningún otro lado. Si lo guardado no es una estrategia clínica (por
+    // ejemplo una fase comercial de un plan viejo), NO se traduce sola: se
+    // devuelve la lista vacía con el aviso, para que la pantalla lo diga en
+    // vez de cargar ejercicios de una fase que no corresponde.
+    const norm = normalizarEstrategia(ultimaEval?.faseRehab);
+    if (!norm.estrategia) return { ejercicios: [], aviso: norm.aviso };
+    const ejercs = prot[norm.clave] || [];
+    return {
+      aviso: null,
+      ejercicios: ejercs.map((nombre, i) => ({ id: 'prot_' + i, nombre, activo: true, editado: false, fase: norm.estrategia })),
+    };
   }, [regionActual, ultimaEval]);
+  const protocoloEjercicios = protocoloInfo.ejercicios;
 
   // ── Auto-cargar criterios de avance según fase ───────────────────────────
   // Antes tomaba directo FASES_METODO[faseActual].criterios_avance — eso es
@@ -274,8 +290,10 @@ function SesionClienteComp({ paciente, reglas=[], planesClinicos=[] }) {
   // rehab de esta lesión puntual (protección → carga progresiva → retorno
   // funcional), específico a la región y al tejido sospechado del paciente.
   const criteriosProtocolo = useMemo(() => {
-    const faseRehabKey=MAP_NEGOCIO_A_REHAB[faseActual]||'proteccion';
-    const tejido=ultimaEval?.tejidoSospechado||'';
+    // La estrategia de la región que se está mirando, derivada de su tejido.
+    const faseRehabKey=resolverRegion(ultimaEval||{},regionActual).estrategia;
+    if(!faseRehabKey)return [];
+    const tejido=(ultimaEval?.tejidos?.[regionActual])||ultimaEval?.tejidoSospechado||'';
     const romPct=ultimaEval?calcROMpct(ultimaEval.rom,regionActual):null;
     const protocolo=generarProtocoloRehab(regionActual,tejido,ultimaEval?.objetivo||'',ultimaEval?.eva_reposo,romPct);
     const faseObj=protocolo.find(f=>f.k===faseRehabKey);
@@ -713,6 +731,12 @@ function SesionClienteComp({ paciente, reglas=[], planesClinicos=[] }) {
           </div>
         );
       })()}
+      {protocoloInfo.aviso&&(
+        <div style={{background:'#FFFBEB',border:'1px solid #FCD34D',borderRadius:7,padding:'8px 12px',marginBottom:10}}>
+          <div style={{fontSize:10,fontWeight:700,color:'#92400E',marginBottom:3}}>⚠️ Falta fijar la estrategia clínica</div>
+          <div style={{fontSize:10,color:'#92400E',lineHeight:1.4}}>{protocoloInfo.aviso}</div>
+        </div>
+      )}
       {protocoloEjercicios.length>0&&(
         <div style={{background:'#F0FDF4',border:'1px solid #86EFAC',borderRadius:7,padding:'8px 12px',marginBottom:10}}>
           <div style={{fontSize:10,fontWeight:700,color:GN2,marginBottom:4}}>🏥 Protocolo activo: {regionActual} — {faseLabels[faseActual]}</div>
@@ -781,10 +805,15 @@ function SesionClienteComp({ paciente, reglas=[], planesClinicos=[] }) {
   );
 }
 
-// Traduce fase de negocio (restaura/activa/potencia/rinde) a fase clínica
-// de rehab (protección/carga progresiva/retorno funcional) — una sola
-// fuente, usada por sesiones, VerPaciente y Alta Clínica por igual.
-const MAP_NEGOCIO_A_REHAB={restaura:'proteccion',activa:'carga_progresiva',potencia:'retorno_funcion',rinde:'retorno_funcion'};
+// MAP_NEGOCIO_A_REHAB estaba acá y era el corazón del problema que Manu
+// reportó: traducía la fase COMERCIAL (restaura/activa/potencia/rinde) a una
+// fase clínica, como si una categoría de precio dijera algo del tejido. Por
+// eso los 6 bloques de región de los 3 planes cargados arrancaban todos en
+// protección: entraba `restaura` y salía `proteccion`, para todos.
+//
+// Lo reemplaza `resolverRegion()`, que deriva la estrategia del TEJIDO de esa
+// región y de hace cuánto empezó, y que devuelve null —con el motivo— cuando
+// no alcanza para decidir, en vez de inventar una fase.
 
 // Editor de la plantilla clínica de criterios de avance por fase — misma
 // tabla que edita la app de gym (criterios_avance_template), para que no
@@ -855,6 +884,9 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   // de hoy). Son dos pacientes distintos: la ficha y el registro no se mueven
   // juntos, así que cada uno necesita su propia consulta.
   const { planes: planesClinicos, savePlan: savePlanClinico, deletePlan: deletePlanClinico } = usePlanesClinicos(currentPac?.id||null);
+  // LA VUELTA DEL PUENTE: las incidencias del gimnasio entran a la clínica.
+  // Sin esto el puente era de ida, y un puente de ida es un alta con más pasos.
+  const { incidencias: incidenciasGym } = useIncidencias();
   // La última evaluación del paciente, que es de donde el razonador clínico
   // saca TODO lo que sabe del caso: las 62 pruebas con su sensibilidad y
   // especificidad, DN4, ROM contra normas, dinamometría, escalas, ocupación y
@@ -1127,7 +1159,7 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
     // Única fuente de criterios clínicos de avance — la misma que usa el
     // registro de sesiones y el alta. Antes acá había una cuarta versión
     // hardcodeada con Y-Balance/FMS (pruebas de rendimiento, no clínicas).
-    const faseRehabKey=MAP_NEGOCIO_A_REHAB[fase]||'proteccion';
+    const faseRehabKey=resolverRegion(last||{},currentPac.region).estrategia;
     const romPct=rp;
     const protocoloClin=last?generarProtocoloRehab(currentPac.region,last.tejidoSospechado||'',last.objetivo||'',last.eva_reposo,romPct):[];
     const faseClinObj=protocoloClin.find(f=>f.k===faseRehabKey);
@@ -1433,6 +1465,16 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
     const setTestEspR=(region,nombre,res)=>setCurrentEval(p=>({...p,testsEsp:{...(p.testsEsp||{}),[region+'::'+nombre]:res}}));
     const getTestEspR=(region,nombre)=>ev.testsEsp?.[region+'::'+nombre] ?? ev.testsEsp?.[nombre];
     const setFuerza=(k,v)=>setCurrentEval(p=>({...p,fuerza:{...p.fuerza,[k]:v}}));
+    // FUERZA POR REGIÓN (08/12). Los nombres de grupo se repiten entre
+    // regiones: "Glúteo medio" está en lumbar, columna, cadera y general. Con
+    // una sola clave plana, evaluar lumbar y cadera en la misma planilla hacía
+    // que una pisara a la otra sin avisar — el mismo problema que tenía el
+    // tejido antes de separarlo por región.
+    // Se lee con respaldo a la clave vieja para que las 17 evaluaciones ya
+    // cargadas sigan mostrando lo suyo.
+    const setFuerzaR=(region,grupo,lado,v)=>setFuerza(region+'::'+grupo+'_'+lado,v);
+    const getFuerzaR=(region,grupo,lado)=>
+      ev.fuerza?.[region+'::'+grupo+'_'+lado] ?? ev.fuerza?.[grupo+'_'+lado] ?? '';
     const setFMS=(id,v)=>setCurrentEval(p=>({...p,fms:{...p.fms,[id]:v}}));
     const setTestEsp=(nombre,res)=>setCurrentEval(p=>({...p,testsEsp:{...p.testsEsp,[nombre]:res}}));
     const setPostural=(vista,campo,val)=>setCurrentEval(p=>({...p,postural:{...p.postural,[vista]:{...p.postural[vista],[campo]:val}}}));
@@ -1442,6 +1484,10 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
     const regionesEv=(ev.regiones&&ev.regiones.length)?ev.regiones:[ev.region||'lumbar'];
     const tejidoDe=(rk)=>(ev.tejidos?.[rk] ?? (rk===ev.region?ev.tejidoSospechado:'')) || '';
     const setTejidoRegion=(rk,v)=>setCurrentEval(p=>({...p,tejidos:{...(p.tejidos||{}),[rk]:v},...(rk===p.region?{tejidoSospechado:v}:{})}));
+    // Hace cuánto empezó, POR REGIÓN. Sin esto no hay fase de tejido y no
+    // se propone estrategia: es el dato que no existía en ninguna de las
+    // 17 evaluaciones cargadas.
+    const setRangoRegion=(rk,v)=>setCurrentEval(p=>({...p,rangosLesion:{...(p.rangosLesion||{}),[rk]:v}}));
     const toggleRegion=(rk)=>setCurrentEval(p=>{
       const act=(p.regiones&&p.regiones.length)?p.regiones:[p.region||'lumbar'];
       const nuevas=act.includes(rk)?act.filter(x=>x!==rk):[...act,rk];
@@ -1449,9 +1495,9 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
       if(nuevas.length>4){alert('Cuatro regiones es el máximo por planilla. Más que eso conviene una segunda evaluación.');return p;}
       return {...p,regiones:nuevas,region:nuevas.includes(p.region)?p.region:nuevas[0]};
     });
-    const romKeys=ROM_NORMS[ev.region]||ROM_NORMS.lumbar;
-    const fuerzaKeys=FUERZA_GRUPOS[ev.region]||FUERZA_GRUPOS.general;
-    const testsKeys=TESTS_ESP[ev.region]||TESTS_ESP.columna;
+    // `romKeys` y `testsKeys` vivían acá atados a la región principal y no los
+    // usaba nadie: el ROM y los tests ya se dibujan por región. Se borran.
+    // La fuerza sí estaba atada, y se arregla abajo.
     const dn4Score=calcDN4(ev.dn4);
     const romPct=calcROMpctMulti(ev.rom,regionesEv);
 
@@ -1499,6 +1545,45 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
                           ))}
                         </div>
                       ):<div style={{fontSize:10,color:GM}}>Sin tejidos tipificados para esta región.</div>}
+
+                      {/* HACE CUÁNTO EMPEZÓ, POR REGIÓN — decisión de Manu del
+                          08/12: por rangos, porque es lo que un paciente
+                          contesta sin inventar, y "no sé" vale. */}
+                      <div style={{marginTop:8}}>
+                        <span style={{...fs.lbl,fontSize:9}}>¿Hace cuánto empezó en esta región?</span>
+                        <div style={{display:'flex',flexWrap:'wrap',gap:5,marginTop:3}}>
+                          {RANGOS_LESION.map(rg=>{
+                            const sel=(ev.rangosLesion||{})[rk]===rg.k;
+                            return(
+                              <div key={rg.k} onClick={()=>setRangoRegion(rk,rg.k)}
+                                style={{cursor:'pointer',padding:'5px 9px',borderRadius:99,
+                                  border:`1px solid ${sel?NV:GL}`,background:sel?`${NV}15`:WH,
+                                  fontSize:10,fontWeight:sel?700:400,color:sel?NV:GD}}>{rg.label}</div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* LO QUE SE DERIVA. El tejido PROPONE la estrategia; no
+                          la impone. Y lo que falta se dice, no se completa. */}
+                      {(()=>{
+                        const R=resolverRegion(ev,rk);
+                        if(R.aviso&&!R.estrategia)return(
+                          <div style={{marginTop:8,background:'#FFFBEB',border:'1px solid #FCD34D',borderRadius:6,padding:'6px 9px',fontSize:9.5,color:'#92400E',lineHeight:1.4}}>{R.aviso}</div>
+                        );
+                        if(!R.estrategia)return null;
+                        return(
+                          <div style={{marginTop:8,background:'#F0FDF4',border:'1px solid #86EFAC',borderRadius:6,padding:'6px 9px'}}>
+                            <div style={{fontSize:9.5,color:'#15803D',lineHeight:1.5}}>
+                              <strong>{R.faseTejidoLabel}</strong> · {R.motivoFase}
+                            </div>
+                            <div style={{fontSize:10,color:GD,marginTop:3}}>
+                              Estrategia propuesta: <strong>{R.estrategiaLabel}</strong>
+                            </div>
+                            {R.aviso&&<div style={{fontSize:9,color:'#92400E',marginTop:4,lineHeight:1.4}}>{R.aviso}</div>}
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -1806,18 +1891,28 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
         case 8: return(
           <div>
             <div style={{background:'#EFF6FF',border:'1px solid #93C5FD',borderRadius:7,padding:'8px 10px',marginBottom:10,fontSize:11}}>💪 Escala MRC (0–5). Evaluar bilateral. 0=Sin contracción · 3=Contra gravedad · 5=Normal</div>
-            {fuerzaKeys.map(grupo=>(
+            {regionesEv.map(rk=>{
+              const rlF=REGIONES_LIST.find(x=>x.k===rk);
+              const grupos=FUERZA_GRUPOS[rk]||FUERZA_GRUPOS.general;
+              return(
+              <div key={rk} style={{marginBottom:14}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',background:`${rlF?.color||NV}12`,border:`1px solid ${rlF?.color||NV}44`,borderRadius:7,padding:'6px 10px',marginBottom:7}}>
+                <span style={{fontSize:12,fontWeight:800,color:rlF?.color||NV}}>{rlF?.emoji} {rlF?.label||rk}</span>
+              </div>
+            {grupos.map(grupo=>(
               <div key={grupo} style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,alignItems:'center',background:WH,border:`1px solid ${GL}`,borderRadius:6,padding:'7px 10px',marginBottom:5}}>
                 <span style={{fontSize:11,fontWeight:600}}>{grupo}</span>
                 {['d','i'].map(lado=>(
                   <div key={lado}><span style={{...fs.lbl,marginBottom:1}}>{lado==='d'?'Der':'Izq'}</span>
-                    <select value={ev.fuerza[grupo+'_'+lado]||''} onChange={e=>setFuerza(grupo+'_'+lado,e.target.value)} style={{...fs.sel,width:'100%',fontSize:11}}>
+                    <select value={getFuerzaR(rk,grupo,lado)} onChange={e=>setFuerzaR(rk,grupo,lado,e.target.value)} style={{...fs.sel,width:'100%',fontSize:11}}>
                       <option value=''>—</option>{[0,1,2,3,4,5].map(v=><option key={v} value={v}>{v}/5</option>)}
                     </select>
                   </div>
                 ))}
               </div>
             ))}
+              </div>);
+            })}
             <div style={fs.card}>
               <div style={{fontSize:12,fontWeight:700,marginBottom:8}}>Dinamometría de agarre</div>
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
@@ -2837,6 +2932,7 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
       evaluaciones={currentPac?.evaluaciones||[]} planes={planesClinicos}
       savePlan={savePlanClinico} deletePlan={deletePlanClinico}
       sesiones={todasSesiones?.filter(x=>x.paciente_id===currentPac?.id)||[]}
+      incidencias={(incidenciasGym||[]).filter(i=>i&&!i.resuelto&&(i.cliente_nombre||'').toLowerCase().includes((currentPac?.nombre||'@@').toLowerCase()))}
       onVolver={()=>setView('ver-paciente')} fs={fs}/>,
     dashboard:Dashboard(),pacientes:PacientesView(),'ver-paciente':VerPaciente(),'nueva-eval':NuevaEval(),'ver-eval':VerEval(),
     kpis:KPIs(),protocolos:Protocolos(),altas:AltasCli(),sesiones:RegistroSesiones(),

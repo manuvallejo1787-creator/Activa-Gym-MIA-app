@@ -155,7 +155,8 @@ etapa(5, 'interconexión: nada suelto')
   // Son los dos casos del 29/10/2026 que NO son código muerto sino función
   // construida y nunca enchufada, que es justo lo que el estándar apunta.
   const DEUDA = {
-    PROMPT_INTERPRETACION: 'prompt de la capa interpretativa, escrito y nunca llamado — conectar o descartar (29/10/2026)',
+    // PROMPT_INTERPRETACION salió de acá el 08/12: se descartó, que era una de
+    // las dos salidas que esta misma línea ofrecía desde el 29/10.
   }
   const bloquean = muertos.filter(h => !DEUDA[h.nombre])
   const enDeuda  = muertos.filter(h => DEUDA[h.nombre])

@@ -20,7 +20,7 @@
 // fuerza por fase en vez de por fecha.
 //
 // Lo correcto es remapear estas listas a R0/R1/R2. Mientras no esté hecho, la
-// traducción vive en UNA línea en src/rehabPuente.js (FASE_CLINICA_A_LIBRERIA)
+// traducción vive en UNA línea en src/fases.js (`claveCatalogo`), y es la única.
 // y no desparramada por las pantallas: el día que se remapee se borra ese mapa
 // y nada más cambia.
 

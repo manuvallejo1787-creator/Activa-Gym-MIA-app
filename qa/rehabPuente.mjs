@@ -13,7 +13,7 @@
 // La prueba que más importa es la 4: que `sugerirPatronBloqueado` SUGIERA y no
 // decida. El día que alguien la convierta en la lista definitiva, la app estará
 // tomando una conducta clínica sola.
-import { FASE_CLINICA_A_LIBRERIA, regionDeZona, sugerirPatronBloqueado,
+import { claveCatalogo, normalizarEstrategia, regionDeZona, sugerirPatronBloqueado,
          ejerciciosDelPlan, armarBloqueDirigido } from '../src/rehabPuente.js';
 
 let fallos = 0;
@@ -23,11 +23,17 @@ console.log('\n1. Las dos fases: la pantalla habla por criterios, la biblioteca 
 {
   // Las claves de la izquierda son las de criterios.js (R0/R1/R2); las de la
   // derecha, las que indexan REHAB_DB en App.jsx:165.
-  ok(FASE_CLINICA_A_LIBRERIA.proteccion === 'aguda', 'R0 protección → aguda');
-  ok(FASE_CLINICA_A_LIBRERIA.carga_progresiva === 'subaguda', 'R1 carga progresiva → subaguda');
-  ok(FASE_CLINICA_A_LIBRERIA.retorno_funcion === 'cronica', 'R2 retorno funcional → crónica');
-  ok(Object.keys(FASE_CLINICA_A_LIBRERIA).length === 3,
-    'las tres y nada más: si aparece una cuarta clave hay que mirar de dónde salió');
+  // 08/12: esta era la CUARTA copia de la misma traducción. Ahora vive sola en
+  // fases.js. La propiedad que se controla es la misma.
+  ok(claveCatalogo('proteccion') === 'aguda', 'R0 protección → aguda');
+  ok(claveCatalogo('carga_progresiva') === 'subaguda', 'R1 carga progresiva → subaguda');
+  ok(claveCatalogo('retorno_funcion') === 'cronica', 'R2 retorno funcional → crónica');
+  ok(normalizarEstrategia(null).clave === null,
+    'Y LO QUE EL ALIAS VIEJO NO PODÍA: sin estrategia fijada no devuelve "aguda", devuelve nada');
+  ok(normalizarEstrategia('restaura').clave === null,
+    'ni traduce sola una fase comercial');
+  ok(['proteccion','carga_progresiva','retorno_funcion'].every(k => claveCatalogo(k)),
+    'las tres estrategias tienen su bloque en la biblioteca');
 }
 
 console.log('\n2. Zona del portal → región de rehab');

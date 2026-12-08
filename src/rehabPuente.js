@@ -33,14 +33,18 @@
 //      aplicarla sola sería la app decidiendo una conducta clínica.
 
 // ── 1. FASE CLÍNICA (criterios) → CLAVE DE LA BIBLIOTECA (calendario) ─────
-// La pantalla habla en R0/R1/R2 porque es el vocabulario del método. La
-// biblioteca responde en aguda/subaguda/cronica porque es como está indexada.
-// Esta es la única línea que sabe de las dos cosas.
-export const FASE_CLINICA_A_LIBRERIA = {
-  proteccion: 'aguda',
-  carga_progresiva: 'subaguda',
-  retorno_funcion: 'cronica',
-};
+// Esta era la CUARTA copia de la misma traducción (estrategia clínica → clave
+// con la que está indexada la biblioteca). Decía ser "la única línea que sabe
+// de las dos cosas" y no lo era: había otra en planClinicoMotor, otra en
+// FisioActiva y otra más. Ahora vive sola en fases.js, como `claveCatalogo`,
+// que además lanza error si le pasan una fase comercial en vez de devolver
+// algo plausible.
+//
+// Lo que la usaba ahora llama a `normalizarEstrategia`, que además distingue
+// "no hay estrategia fijada" de "la estrategia es protección" — el alias viejo
+// devolvía 'aguda' para las dos cosas, y eso es cómo un plan sin fase
+// terminaba con ejercicios de fase aguda sin que nadie lo decidiera.
+export { claveCatalogo, normalizarEstrategia } from './fases.js';
 
 // ── 2. ZONA DEL PORTAL → REGIÓN DE REHAB ──────────────────────────────────
 // Las claves de zona las escribe el portal (`zonaClave`: zona + lado cuando es

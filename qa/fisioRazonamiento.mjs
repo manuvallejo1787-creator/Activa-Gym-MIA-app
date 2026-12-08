@@ -17,6 +17,9 @@
 //    lo que permite proponer una batería de confirmación
 //  · que el plan se valide contra la biblioteca: un id inventado es un fisio
 //    mirando una línea vacía con un paciente adelante
+import { validarPropuesta, criteriosDeFase, reevaluacionDeFase, tablaRegiones,
+         validarProtocoloClaro, LAS_SEIS } from '../src/fisioRazonamiento.js';
+import { DOSIS_FASE } from '../src/planClinicoMotor.js';
 import { promptAnalisisClinico, promptEnriquecerPlan, fusionarPlanConIA, tablaPruebas,
          tablaBiblioteca, contarBiblioteca, validarPlanContraBiblioteca,
          FASES_CLINICAS } from '../src/fisioRazonamiento.js';
@@ -113,10 +116,15 @@ console.log('\n3. EL PROMPT DE ANÁLISIS — pide razonamiento, no una lista de 
 }
 {
   const p = promptAnalisisClinico({ resumenDeterminista: 'x', regiones: ['hombro'], testsEsp: {} });
-  ok(/NO es la fase del Método Activa Integra/.test(plano(p)),
-    'LA CORRECCIÓN DE FONDO: el prompt dice explícitamente que la fase clínica NO es la del Método Activa Integra. El código mandaba la de negocio (restaura/activa/potencia/rinde) — era literalmente el reclamo de Manu');
-  ok(/protección \/ carga progresiva \/ retorno a la función/.test(p),
-    'y nombra las tres fases clínicas que sí corresponden');
+  // La redacción cambió el 08/12 al reescribir el prompt. La PROPIEDAD que
+  // estos controles cuidan es la misma y es la del reclamo de Manu: que el
+  // prompt deje claro que las fases comerciales no entran acá.
+  ok(/clasificación comercial del Método Activa Integra/.test(plano(p)),
+    'LA CORRECCIÓN DE FONDO: el prompt dice que las fases del Método son clasificación comercial y acá no se usan. El código mandaba esa fase al generador — era literalmente el reclamo de Manu');
+  ok(/restaura.*activa.*potencia.*rinde/.test(plano(p)) && /la respuesta se descarta/.test(plano(p)),
+    'las nombra una por una para que no se cuelen, y avisa que si aparecen la respuesta se descarta');
+  ok(/Protección/.test(p) && /Carga progresiva/.test(p) && /Retorno a la función/.test(p),
+    'y nombra las tres estrategias clínicas que sí corresponden');
   ok(/"sin medir" \/ "NO SE HIZO" significa MEDICIÓN PENDIENTE/.test(p),
     'con la regla de que sin medir no es un mal resultado');
   ok(/el que lee ES el profesional/.test(p),
@@ -132,7 +140,7 @@ console.log('\n3. EL PROMPT DE ANÁLISIS — pide razonamiento, no una lista de 
     'con la advertencia de que un criterio sin umbral queda pendiente para siempre');
   ok(/dash: más alto = peor/.test(p) && /lefs: más alto = mejor/.test(p),
     'y la dirección de cada escala, porque con el operador invertido el criterio pide lo contrario de lo que se busca');
-  ok(/Entre 2 y 6 criterios/.test(p), 'y acota la cantidad de criterios');
+  ok(/Entre 2 y 5 criterios POR FASE/.test(plano(p)), 'y acota la cantidad de criterios');
   ok(/EL UMBRAL SE PONE MIRANDO EL VALOR DE HOY/.test(plano(p)),
     'EL CIERRE DEL CÍRCULO: ahora que la IA VE la dinamometría y las escalas, tiene que usar el valor de hoy para poner el umbral');
   ok(/pedir ≥90% para salir de la PRIMERA fase es poner una meta de alta como si fuera un escalón/.test(plano(p)),
@@ -173,8 +181,17 @@ const PLAN_MOTOR = {
   ok(/Tu trabajo NO es rehacerlo/.test(T),
     'EL CONTROL DE FONDO: el paso 2 NO rehace el plan. El motor ya decidió horizonte, fases y semanas según el tejido, y eso son plazos de curación, no opiniones');
   ok(/NO CAMBIES SEMANAS, FASES NI CANTIDADES/.test(T), 'y se lo dice sin ambigüedad');
-  ok(/elegir qué ejercicios de la biblioteca van en cada fase/.test(T) && /criterios MEDIBLES con umbral/.test(T),
-    'le pide exactamente dos cosas: elegir ejercicios de la biblioteca y volver medibles los criterios');
+  // CAMBIÓ EL 08/12. Antes el constructor hacía DOS cosas: elegir ejercicios y
+  // proponer criterios medibles. Lo segundo lo hacía también el razonador, una
+  // página antes: dos sistemas inventando lo mismo y ganando el último. Ahora
+  // los criterios vienen fijados del paso 1 y el constructor DESARROLLA la
+  // propuesta en etapas, ejercicios y dosis.
+  ok(/DESARROLLAR la propuesta que el fisioterapeuta ya/.test(plano(T)),
+    'le pide desarrollar la propuesta ya validada, no armar una suya');
+  ok(/elegir qué ejercicios de la biblioteca van en cada etapa/.test(T),
+    'eligiendo los ejercicios de la biblioteca, por etapa');
+  ok(/LO QUE NO TENÉS QUE HACER: proponer criterios/.test(plano(T)),
+    'y le prohíbe proponer criterios: esa era la duplicación');
   ok(/fase "proteccion" \(Protección\) — semanas 1 a 3/.test(T),
     'y recibe las fases que el motor ya armó, con sus semanas');
   ok(/criterios de salida actuales, como frases: Mejoría del dolor en elevación/.test(T),
@@ -351,6 +368,289 @@ console.log('\n6. Las fases clínicas, no las de negocio');
     'cada una sabe de qué bloque de la biblioteca saca ejercicios y qué busca');
   ok(FASES_CLINICAS.map(f => f.prot).join(',') === 'aguda,subaguda,cronica',
     'y el mapeo a los bloques de la biblioteca es el correcto');
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LA ADUANA ENTRE EL RAZONADOR Y EL CONSTRUCTOR (08/12/2026)
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu: "el razonamiento debe devolver un análisis del caso Y PROPUESTA DE
+// PLAN", y "el constructor debe desarrollar la propuesta del razonador".
+// Para que eso sea verdad y no una intención, lo que devuelve el paso 1 tiene
+// que ser revisable. Un pedido en el prompt no es una garantía.
+
+const CTX_REGIONES = [
+  { region: 'hombro', label: 'Hombro', tejido: 'Tendinopatía calcificada del supraespinoso',
+    rangoLabel: 'Más de 3 meses', faseTejido: 'cronica', faseTejidoLabel: 'Crónica',
+    estrategia: 'retorno_funcion', estrategiaLabel: 'Retorno a la función',
+    plazo: { semanas: [12, 24], nota: 'Tejido tendinoso.' }, desacoplada: false },
+  { region: 'muneca', label: 'Muñeca', tejido: 'Sobrecarga de flexores',
+    rangoLabel: 'Menos de 1 semana', faseTejido: 'aguda', faseTejidoLabel: 'Aguda',
+    estrategia: 'proteccion', estrategiaLabel: 'Protección', plazo: null, desacoplada: false },
+];
+
+const criterio = (extra = {}) => ({
+  eje: 'dolor', que: 'Dolor nocturno', metrica: 'eva', ref: 'nocturno',
+  operador: '<=', umbral: 2, porque: 'Es el que la despierta.', obligatorio: true, ...extra,
+});
+
+const faseOK = (fase, extra = {}) => ({
+  fase, objetivo: 'Dormir la noche entera sin despertarse por el hombro.',
+  semanas_estimadas: 4, no_hacer: ['Elevación por encima de 90° con carga'],
+  criterios: [criterio(), criterio({ eje: 'rom', metrica: 'rom_pct', ref: null, umbral: 80, operador: '>=', que: 'Movilidad del hombro' })],
+  ...extra,
+});
+
+const salidaBuena = {
+  propuesta_plan: {
+    regiones: [
+      { region: 'hombro', fase_partida: 'retorno_funcion', coincide_con_la_estrategia_que_rige: true,
+        fases: [faseOK('retorno_funcion')] },
+      { region: 'muneca', fase_partida: 'proteccion', coincide_con_la_estrategia_que_rige: true,
+        fases: [faseOK('proteccion'), faseOK('carga_progresiva'), faseOK('retorno_funcion')] },
+    ],
+    orden_de_prioridad: 'Primero la muñeca, que está aguda.',
+    duracion_total_semanas: 16,
+  },
+};
+
+console.log('\n10. La propuesta buena pasa limpia');
+{
+  const v = validarPropuesta(salidaBuena, CTX_REGIONES);
+  ok(v.ok === true, 'una propuesta bien formada no levanta problemas' + (v.ok ? '' : ': ' + v.problemas.join(' | ')));
+  ok(v.criterios.length === 8, `se extrajeron los ${v.criterios.length} criterios, ya aplanados y listos para guardar`);
+  ok(v.criterios.every(c => c.region && c.fase), 'cada criterio sabe de qué región y de qué FASE es');
+  ok(v.criterios.every(c => c.origen === 'ia'), 'y queda marcado como puesto por la IA, para distinguir lo que edita Manu');
+}
+
+console.log('\n11. LO QUE MÁS IMPORTA — una fase comercial no pasa la aduana');
+{
+  const conNegocio = JSON.parse(JSON.stringify(salidaBuena));
+  conNegocio.propuesta_plan.regiones[0].fases[0].fase = 'restaura';
+  const v = validarPropuesta(conNegocio, CTX_REGIONES);
+  ok(v.ok === false, '"restaura" en una fase hace fallar la validación');
+  ok(v.problemas.some(p => /comercial/i.test(p)), 'y el problema explica qué es: ' + v.problemas.find(p => /comercial/i.test(p)));
+  ok(v.criterios.every(c => c.fase !== 'restaura'), 'y sus criterios NO se guardan: no entran con la fase mal');
+
+  const inventada = JSON.parse(JSON.stringify(salidaBuena));
+  inventada.propuesta_plan.regiones[0].fases[0].fase = 'fase_de_fortalecimiento';
+  ok(validarPropuesta(inventada, CTX_REGIONES).ok === false, 'una fase inventada tampoco pasa');
+}
+
+console.log('\n12. Un criterio sin umbral no se puede exigir nunca');
+{
+  const sinUmbral = JSON.parse(JSON.stringify(salidaBuena));
+  sinUmbral.propuesta_plan.regiones[0].fases[0].criterios[0].umbral = null;
+  const v = validarPropuesta(sinUmbral, CTX_REGIONES);
+  ok(v.ok === false, 'un criterio sin umbral hace fallar la validación');
+  ok(v.problemas.some(p => /umbral/i.test(p)), 'y lo dice con esas palabras: ' + v.problemas.find(p => /umbral/i.test(p)));
+  ok(v.criterios.length === 7, 'el criterio roto no se guarda, los otros 7 sí');
+
+  const texto = JSON.parse(JSON.stringify(salidaBuena));
+  texto.propuesta_plan.regiones[0].fases[0].criterios[0].umbral = 'bastante menos';
+  ok(validarPropuesta(texto, CTX_REGIONES).ok === false, 'un umbral en palabras tampoco sirve: no se puede comparar');
+
+  const ejeRaro = JSON.parse(JSON.stringify(salidaBuena));
+  ejeRaro.propuesta_plan.regiones[0].fases[0].criterios[0].eje = 'motivacion';
+  ok(validarPropuesta(ejeRaro, CTX_REGIONES).problemas.some(p => /motivacion/.test(p)), 'un eje que no existe se nombra');
+}
+
+console.log('\n13. Ninguna región evaluada puede quedar afuera');
+{
+  const falta = { propuesta_plan: { ...salidaBuena.propuesta_plan, regiones: [salidaBuena.propuesta_plan.regiones[0]] } };
+  const v = validarPropuesta(falta, CTX_REGIONES);
+  ok(v.ok === false, 'si se evaluaron dos regiones y la propuesta trae una, falla');
+  ok(v.problemas.some(p => /Muñeca|muneca/i.test(p)), 'y dice cuál falta: ' + v.problemas[0]);
+
+  ok(validarPropuesta({}, CTX_REGIONES).problemas[0] === 'El análisis no trajo propuesta de plan.',
+    'sin propuesta, un mensaje en castellano y no un error técnico');
+}
+
+console.log('\n14. Las fases van en orden y no vuelven atrás');
+{
+  const alReves = JSON.parse(JSON.stringify(salidaBuena));
+  alReves.propuesta_plan.regiones[1].fases = [faseOK('retorno_funcion'), faseOK('proteccion')];
+  const v = validarPropuesta(alReves, CTX_REGIONES);
+  ok(v.ok === false, 'retorno a la función seguido de protección no pasa');
+  ok(v.problemas.some(p => /no vuelven atrás|más avanzada/i.test(p)), 'y lo explica: ' + v.problemas.find(p => /atrás|avanzada/i.test(p)));
+
+  const repetida = JSON.parse(JSON.stringify(salidaBuena));
+  repetida.propuesta_plan.regiones[1].fases = [faseOK('proteccion'), faseOK('proteccion')];
+  ok(validarPropuesta(repetida, CTX_REGIONES).ok === false, 'la misma fase dos veces tampoco');
+}
+
+console.log('\n15. Arrancar en otra fase que la que rige: se puede, con motivo');
+{
+  const sinMotivo = JSON.parse(JSON.stringify(salidaBuena));
+  sinMotivo.propuesta_plan.regiones[0].fases = [faseOK('proteccion'), faseOK('carga_progresiva')];
+  const v1 = validarPropuesta(sinMotivo, CTX_REGIONES);
+  ok(v1.ok === false, 'arrancar en protección cuando rige retorno a la función, sin motivo, falla');
+
+  const conMotivo = JSON.parse(JSON.stringify(sinMotivo));
+  conMotivo.propuesta_plan.regiones[0].coincide_con_la_estrategia_que_rige = false;
+  conMotivo.propuesta_plan.regiones[0].por_que_me_aparto = 'Tendón crónico pero irritado: dolor nocturno 7/10 esta semana.';
+  const v2 = validarPropuesta(conMotivo, CTX_REGIONES);
+  ok(v2.ok === true, 'con el motivo escrito, pasa');
+  ok(v2.avisos.some(a => /irritado/.test(a)), 'pero queda un aviso con el motivo, para que Manu lo mire: ' + v2.avisos.find(a => /irritado/.test(a)));
+}
+
+console.log('\n16. LA REEVALUACIÓN SE DERIVA DE LOS CRITERIOS, no es otra lista');
+{
+  const v = validarPropuesta(salidaBuena, CTX_REGIONES);
+  const crs = criteriosDeFase(v, 'muneca', 'proteccion');
+  ok(crs.length === 2, 'la fase de protección de muñeca tiene sus 2 criterios');
+  ok(crs.every(c => c.region === 'muneca' && c.fase === 'proteccion'), 'y son solo los de esa fase de esa región');
+
+  const re = reevaluacionDeFase(v, 'muneca', 'proteccion');
+  ok(re.length === 2, `la reevaluación de esa fase pide ${re.length} mediciones, una por criterio`);
+  ok(re.every(m => m.label), 'cada una con su nombre para la pantalla: ' + re.map(m => m.label).join(' · '));
+  ok(re.every(m => m.auto === true), 'y las dos se leen solas de la evaluación');
+
+  // La prueba de que no hay dos listas: cambio un criterio y la reevaluación
+  // cambia sola, sin tocar nada más.
+  const otra = JSON.parse(JSON.stringify(salidaBuena));
+  otra.propuesta_plan.regiones[1].fases[0].criterios[1] =
+    criterio({ eje: 'fuerza', metrica: 'dinamometria_pct', ref: null, lado: 'derecho', umbral: 85, operador: '>=', que: 'Prensión' });
+  const re2 = reevaluacionDeFase(validarPropuesta(otra, CTX_REGIONES), 'muneca', 'proteccion');
+  ok(re2.some(m => /Prensión/i.test(m.label)), 'cambié un criterio y la reevaluación lo pide sola, sin una segunda lista que mantener');
+  ok(!re2.some(m => /Movilidad|ROM/i.test(m.label)), 'y dejó de pedir lo que el criterio viejo medía');
+
+  // Dos criterios sobre la misma métrica no se piden dos veces.
+  const dup = JSON.parse(JSON.stringify(salidaBuena));
+  dup.propuesta_plan.regiones[1].fases[0].criterios = [criterio(), criterio({ umbral: 1, que: 'Dolor nocturno al alta' })];
+  ok(reevaluacionDeFase(validarPropuesta(dup, CTX_REGIONES), 'muneca', 'proteccion').length === 1,
+    'dos criterios sobre el mismo dato se miden UNA vez: la reevaluación tiene que ser corta');
+}
+
+console.log('\n17. El prompt le da a la IA el contexto por región, no una fase para todo');
+{
+  const t = tablaRegiones(CTX_REGIONES);
+  ok(/Tendinopatía calcificada/.test(t), 'la tabla lleva el tejido de cada región');
+  ok(/12 a 24 semanas/.test(t), 'y el plazo biológico de ese tejido');
+  ok(/Más de 3 meses/.test(t) && /Menos de 1 semana/.test(t), 'y hace cuánto empezó cada una');
+  ok(/Retorno a la función/.test(t) && /Protección/.test(t), 'y la estrategia que rige en cada una, que son distintas');
+
+  const p = promptAnalisisClinico({ resumenDeterminista: 'x', regiones: ['hombro', 'muneca'], testsEsp: {}, porRegion: CTX_REGIONES });
+  ok(/propuesta_plan/.test(p), 'el prompt pide la propuesta de plan');
+  ok(/criterios/.test(p) && p.indexOf('"criterios"') > p.indexOf('"fases"'),
+    'y los criterios van ADENTRO de su fase, no en una lista aparte');
+  ok(/la respuesta se descarta/.test(p), 'y avisa que nombrar las fases comerciales invalida la respuesta');
+  ok(!/faseRehabActual/.test(p), 'ya no manda una fase única para toda la evaluación');
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LA REGLA DE PROTOCOLOS CLAROS (08/12/2026)
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu, sobre el PDF: "no brinda información adecuada ni suficiente". La vara
+// es que un fisio que no estuvo en la evaluación pueda dar la sesión sin
+// preguntar nada. Seis cosas por ejercicio, y seis de seis.
+
+const dosisOK = (x = {}) => ({
+  series: 3, reps: '10', tempo: '', carga: 'Banda verde',
+  descanso: '60 seg', frecuencia: '3 por semana', ...x,
+});
+const ejOK = (x = {}) => ({
+  id: 'rc_a01', para_que: 'Bajar irritabilidad sin descondicionar.',
+  dosis: dosisOK(), progresa_si: 'Sin dolor a las 24 h durante una semana',
+  regresa_a: 'La misma posición sin resistencia', ...x,
+});
+const salidaCon = (ejercicios, fase = 'proteccion') => ({
+  regiones: [{ region: 'cervical', fases: [{ fase, etapas: [
+    { n: 1, nombre: 'Isométrico analgésico', semanas: 2, ejercicios },
+  ] }] }],
+});
+
+console.log('\n18. Seis de seis, o el ejercicio no se prescribe');
+{
+  ok(LAS_SEIS.length === 6, 'la regla son seis cosas');
+  ok(LAS_SEIS.filter(x => x.deLaBiblioteca || x.delSistema).length === 2,
+    'dos de las seis NO las pone la IA: el procedimiento sale de la biblioteca y el umbral de dolor de la dosis de la fase');
+
+  const v = validarProtocoloClaro(salidaCon([ejOK(), ejOK({ id: 'rc_a02' })]), { dosisPorFase: DOSIS_FASE });
+  ok(v.ok === true, 'un ejercicio con las seis pasa' + (v.ok ? '' : ': ' + v.problemas.join(' | ')));
+  ok(v.completos.length === 2, 'y los dos quedan completos');
+  ok(/Mano en frente/.test(v.completos[0].procedimiento),
+    'el procedimiento lo pone la BIBLIOTECA, no la IA: "' + v.completos[0].procedimiento.slice(0, 45) + '..."');
+  ok(/2\/10/.test(v.completos[0].dolor),
+    'y el umbral de dolor lo pone la fase, no la IA: "' + v.completos[0].dolor.slice(0, 50) + '..."');
+  ok(v.completos[0].etapa === 1 && v.completos[0].fase === 'proteccion',
+    'cada ejercicio sabe de qué fase y de qué etapa es');
+}
+
+console.log('\n19. Cada una de las cuatro que trae la IA, si falta, descarta el ejercicio');
+{
+  const casos = [
+    ['para_que',    { para_que: '' },    /para qué se indica/i],
+    ['progresa_si', { progresa_si: '' }, /cómo progresa/i],
+    ['regresa_a',   { regresa_a: '' },   /cómo regresa/i],
+  ];
+  casos.forEach(([campo, parche, patron]) => {
+    const v = validarProtocoloClaro(salidaCon([ejOK(parche)]), { dosisPorFase: DOSIS_FASE });
+    ok(v.ok === false && v.descartados.length === 1 && v.completos.length === 0,
+      `sin "${campo}" el ejercicio se descarta y no se prescribe`);
+    ok(patron.test(v.problemas.join(' ')), `  y el problema dice qué falta, en castellano`);
+  });
+
+  // La dosis incompleta es el caso más traicionero: parece que está.
+  const sinCarga = validarProtocoloClaro(salidaCon([ejOK({ dosis: dosisOK({ carga: '' }) })]), { dosisPorFase: DOSIS_FASE });
+  ok(sinCarga.ok === false, 'una dosis a la que le falta la carga no es una dosis');
+  ok(/carga/.test(sinCarga.problemas.join(' ')), '  y nombra el campo que falta: ' + sinCarga.descartados[0].falta.join(' · '));
+
+  const sinFrecuencia = validarProtocoloClaro(salidaCon([ejOK({ dosis: dosisOK({ frecuencia: '' }) })]), { dosisPorFase: DOSIS_FASE });
+  ok(sinFrecuencia.ok === false, 'y sin frecuencia tampoco: "3 series de 10" no dice cuántas veces por semana');
+
+  // El tempo SÍ puede ir vacío: no todo ejercicio tiene cadencia prescrita.
+  ok(validarProtocoloClaro(salidaCon([ejOK({ dosis: dosisOK({ tempo: '' }) })]), { dosisPorFase: DOSIS_FASE }).ok === true,
+    'pero el tempo puede ir vacío: no todo ejercicio tiene cadencia que prescribir');
+}
+
+console.log('\n20. Un ejercicio sin procedimiento en la biblioteca se nombra, no se inventa');
+{
+  const v = validarProtocoloClaro(salidaCon([ejOK({ id: 'no_existe_en_la_biblioteca' })]), { dosisPorFase: DOSIS_FASE });
+  ok(v.ok === false, 'un id que no está en la biblioteca no pasa');
+  ok(v.faltanEnBiblioteca.length === 1, 'y queda listado como hueco de biblioteca');
+  ok(/procedimiento/.test(v.problemas.join(' ')), 'diciendo que lo que falta es el procedimiento');
+  ok(v.completos.length === 0, 'y NO se prescribe con el nombre solo: eso es lo que hacía el PDF que Manu reportó');
+}
+
+console.log('\n21. Los buenos sobreviven a los malos');
+{
+  const v = validarProtocoloClaro(salidaCon([ejOK(), ejOK({ id: 'rc_a02', progresa_si: '' }), ejOK({ id: 'rc_a03' })]),
+    { dosisPorFase: DOSIS_FASE });
+  ok(v.completos.length === 2 && v.descartados.length === 1,
+    'de tres ejercicios con uno roto, los dos buenos se prescriben igual');
+  ok(v.descartados[0].id === 'rc_a02', 'y el descartado se identifica por su id, para poder arreglarlo');
+}
+
+console.log('\n22. Sin etapas no hay plan que dar');
+{
+  const sinEtapas = { regiones: [{ region: 'cervical', fases: [{ fase: 'proteccion', etapas: [] }] }] };
+  const v = validarProtocoloClaro(sinEtapas, { dosisPorFase: DOSIS_FASE });
+  ok(v.ok === false && /ninguna etapa/.test(v.problemas.join(' ')), 'una fase sin etapas se marca');
+
+  const etapaVacia = salidaCon([]);
+  ok(/sin ejercicios/.test(validarProtocoloClaro(etapaVacia, { dosisPorFase: DOSIS_FASE }).problemas.join(' ')),
+    'y una etapa sin ejercicios también');
+  ok(validarProtocoloClaro({}, { dosisPorFase: DOSIS_FASE }).ok === true,
+    'pero una salida vacía no explota: devuelve la misma forma, sin problemas y sin ejercicios');
+}
+
+console.log('\n23. El constructor ya no re-propone los criterios');
+{
+  const v = validarPropuesta(salidaBuena, CTX_REGIONES);
+  const p = promptEnriquecerPlan({
+    plan: { nombre: 'x', fases_detalle: [] }, analisis: salidaBuena,
+    resumenDeterminista: 'x', regiones: ['hombro'], validacion: v, soloRegion: 'hombro',
+  });
+  ok(/YA FIJADOS/.test(p), 'el prompt le pasa los criterios ya fijados');
+  ok(/no los toques, no los repitas/.test(p), 'y le dice explícitamente que no los repita');
+  ok(/se descartan/.test(p), 'avisando qué pasa si los cambia');
+  ok(/"etapas"/.test(p), 'le pide etapas dentro de cada fase');
+  ok(/"progresa_si"/.test(p) && /"regresa_a"/.test(p), 'y la progresión y la regresión de cada ejercicio');
+  ok(/REGLA DE PROTOCOLOS CLAROS/.test(p), 'con la regla de protocolos claros escrita');
+  ok(/lo pone la biblioteca, no vos/.test(p), 'y le aclara que el procedimiento no lo escribe él');
+  ok(!/"criterios": \[\s*\{\s*"eje"/.test(p), 'y ya NO le pide que proponga criterios: eso era el sistema duplicado');
 }
 
 console.log(fallos === 0 ? '\n✅ razonador clínico: todo pasa\n' : `\n❌ razonador clínico: ${fallos} fallo(s)\n`);

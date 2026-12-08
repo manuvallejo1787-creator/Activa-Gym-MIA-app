@@ -17,7 +17,11 @@
 
 import { useState, useMemo, useEffect } from "react";
 import { AIRazonadorClinico } from "./AIActiva.jsx";
-import { informeRehabHTML } from "./pdfRehab.js";
+import { informeRehabHTML, informeAltaHTML } from "./pdfRehab.js";
+import { resumenClinico, objetivosParaActiva, luzVerdeParaActiva, faseVigente, vueltaDelPuente } from "./altaClinica.js";
+import { medicionesQuePide, evaluarFase } from "./fisioCriterios.js";
+import { resumenParaCliente, calcularPrecio, revisarPropuesta, propuestaComercialHTML } from "./propuestaComercial.js";
+import { resolverTodasLasRegiones } from "./evaluacion.js";
 import { HORIZONTES, generarPlanClinico, DOSIS_FASE, PROT_SESION,
   generarSesionesPlan, sesionQueToca, dosisDeFase, evaluarEva, deltaEva,
   CONSULTAS_FASE, TERCIO_LABEL, tipoItemRehab } from "./planClinicoMotor.js";
@@ -58,6 +62,8 @@ export default function PlanClinico({
   // —que ni siquiera es una pestaña— y guardaba en una columna que ESTA
   // pantalla no lee, así que el programa quedaba invisible (04/12/2026).
   ultimaEval = null, resumenDeterminista = '', reglas = [],
+  // La vuelta del puente: lo que el gimnasio reportó sobre este paciente.
+  incidencias = [],
 }) {
   const activo = planes.find(p => p.estado === 'activo') || null;
   const [editando, setEditando] = useState(null);
@@ -129,6 +135,25 @@ export default function PlanClinico({
         }} style={{ ...fs.btnG, fontSize: 11, marginBottom: 10 }}>
           🖨 Informe del plan {activo.propuesta_ia?.analisis ? '(con el razonamiento clínico)' : ''}
         </button>
+      )}
+
+      {/* ── LOS DOS DOCUMENTOS DE ENTREGA ────────────────────────────────
+          La propuesta se entrega ANTES de empezar y el alta DESPUÉS. Los
+          dos salen del mismo plan, así que no hay nada que volver a cargar. */}
+      {activo && (
+        <VueltaDelGimnasio
+          plan={activo} evaluaciones={evaluaciones} incidencias={incidencias} fs={fs} />
+      )}
+
+      {activo && (
+        <Reevaluacion
+          paciente={paciente} plan={activo} evaluaciones={evaluaciones} fs={fs} />
+      )}
+
+      {activo && (
+        <PropuestaYAlta
+          paciente={paciente} plan={activo} evaluaciones={evaluaciones}
+          ultimaEval={ultimaEval} fs={fs} />
       )}
 
       <GeneradorHorizonte
@@ -824,6 +849,333 @@ function ResultadoGenerado({ res, lbl, onAplicar, guardando, fs }) {
         style={{ width: '100%', marginTop: 11, background: d.listoParaAplicar ? TL : AM, color: WH, border: 'none', borderRadius: 7, padding: '11px', fontSize: 12, fontWeight: 800, cursor: 'pointer' }}>
         {guardando ? 'Guardando…' : d.listoParaAplicar ? 'Guardar plan' : 'Guardar igual y ajustar'}
       </button>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LOS DOS DOCUMENTOS DE ENTREGA
+// ═══════════════════════════════════════════════════════════════════════════
+// La PROPUESTA se entrega antes de empezar y lleva precio. El ALTA se entrega
+// al final y lleva lo logrado. Los dos salen del plan que ya está cargado:
+// no hay nada que volver a tipear salvo las condiciones comerciales, que no
+// viven en esta app sino en Gestión ACTIVA.
+//
+// LA PROPUESTA NO SE ABRE SI NO PASA EL CONTROL, y es a propósito: un
+// documento con precio es una oferta. Se revisa que no se haya filtrado
+// vocabulario clínico y que las cuentas cierren ANTES de que exista el PDF,
+// no después de que el cliente lo tenga en la mano.
+function PropuestaYAlta({ paciente, plan, evaluaciones = [], ultimaEval, fs }) {
+  const [abierto, setAbierto] = useState(null);
+  const [f, setF] = useState({
+    fechaInicio: '', sesiones: '', frecuencia: '2 por semana', duracionSemanas: plan?.semanas || '',
+    anexoGym: '', contado: '', cuotas: '', valorCuota: '', validaHasta: '',
+    observaciones: '', notaFinal: '',
+  });
+  const set = (k, v) => setF(p => ({ ...p, [k]: v }));
+
+  const resumenes = resumenClinico({
+    planes: [plan], pacienteId: paciente?.id,
+    evaluaciones, sesiones: [],
+  });
+  const porRegion = resolverTodasLasRegiones(ultimaEval || {});
+  const resumenCliente = resumenParaCliente({
+    porRegion, motivo: ultimaEval?.motivo || '', objetivoPaciente: ultimaEval?.objetivo || '',
+  });
+  const precio = calcularPrecio({ contado: f.contado, cuotas: f.cuotas, valorCuota: f.valorCuota });
+  const revision = revisarPropuesta({
+    resumen: resumenCliente, precio, sesiones: f.sesiones, fechaInicio: f.fechaInicio,
+  });
+  const continuidad = objetivosParaActiva(resumenes);
+  const luz = luzVerdeParaActiva(resumenes);
+
+  const imprimir = (html) => {
+    const w = window.open('', '_blank');
+    if (!w) { alert('El navegador bloqueó la ventana. Habilitá las ventanas emergentes para este sitio.'); return; }
+    w.document.write(html); w.document.close();
+  };
+
+  const inp = { ...fs.inp, fontSize: 11 };
+  const campo = (k, label, tipo = 'text') => (
+    <div style={{ flex: 1, minWidth: 110 }}>
+      <span style={{ ...fs.lbl, fontSize: 9 }}>{label}</span>
+      <input type={tipo} value={f[k]} onChange={e => set(k, e.target.value)} style={inp} />
+    </div>
+  );
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+        <button onClick={() => setAbierto(abierto === 'propuesta' ? null : 'propuesta')}
+          style={{ ...fs.btnG, fontSize: 11 }}>📄 Propuesta para el cliente</button>
+        <button onClick={() => setAbierto(abierto === 'alta' ? null : 'alta')}
+          style={{ ...fs.btnG, fontSize: 11 }}>🏁 Alta clínica</button>
+      </div>
+
+      {abierto === 'propuesta' && (
+        <div style={{ border: '1px solid #E5E7EB', borderRadius: 9, padding: '12px 14px', marginTop: 9 }}>
+          <div style={{ fontSize: 11, fontWeight: 800, marginBottom: 8 }}>Condiciones del plan</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            {campo('fechaInicio', 'Comienza', 'date')}
+            {campo('sesiones', 'Sesiones', 'number')}
+            {campo('frecuencia', 'Frecuencia')}
+            {campo('duracionSemanas', 'Semanas', 'number')}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            {campo('anexoGym', 'Anexo de gimnasio')}
+            {campo('validaHasta', 'Válida hasta', 'date')}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            {campo('contado', 'Al contado', 'number')}
+            {campo('cuotas', 'Cuotas', 'number')}
+            {campo('valorCuota', 'Valor de cuota', 'number')}
+          </div>
+          {precio.totalFinanciado != null && (
+            <div style={{ fontSize: 10, color: precio.recargo < 0 ? '#B91C1C' : '#6B7280', marginBottom: 8 }}>
+              Financiado: {precio.totalFinanciadoTexto}
+              {precio.recargoPct != null ? ` · ${precio.recargoPct}% de recargo sobre el contado` : ''}
+            </div>
+          )}
+
+          {revision.problemas.map((p, i) => (
+            <div key={i} style={{ background: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: 6, padding: '7px 10px', fontSize: 10, color: '#991B1B', lineHeight: 1.45, marginBottom: 5 }}>{p}</div>
+          ))}
+          {revision.avisos.map((a, i) => (
+            <div key={i} style={{ background: '#FFFBEB', border: '1px solid #FCD34D', borderRadius: 6, padding: '7px 10px', fontSize: 10, color: '#92400E', lineHeight: 1.45, marginBottom: 5 }}>{a}</div>
+          ))}
+
+          <button
+            disabled={!revision.ok}
+            onClick={() => imprimir(propuestaComercialHTML({
+              paciente, resumen: resumenCliente, precio,
+              fechaInicio: f.fechaInicio, sesiones: f.sesiones, frecuencia: f.frecuencia,
+              duracionSemanas: f.duracionSemanas, anexoGym: f.anexoGym, validaHasta: f.validaHasta,
+              incluye: ['Evaluación inicial', 'Reevaluaciones dentro del plan', 'Informe de alta'],
+              notaFinal: f.notaFinal,
+            }))}
+            style={{ ...fs.btnP, fontSize: 11, marginTop: 4, opacity: revision.ok ? 1 : 0.45, cursor: revision.ok ? 'pointer' : 'not-allowed' }}>
+            🖨 Imprimir propuesta
+          </button>
+          {!revision.ok && (
+            <div style={{ fontSize: 9.5, color: '#6B7280', marginTop: 5, lineHeight: 1.45 }}>
+              Un documento con precio es una oferta: no se abre hasta que lo de arriba esté resuelto.
+            </div>
+          )}
+        </div>
+      )}
+
+      {abierto === 'alta' && (
+        <div style={{ border: '1px solid #E5E7EB', borderRadius: 9, padding: '12px 14px', marginTop: 9 }}>
+          <div style={{
+            background: luz.verde ? '#F0FDF4' : '#FFFBEB',
+            border: `1px solid ${luz.verde ? '#86EFAC' : '#FCD34D'}`,
+            borderRadius: 7, padding: '8px 11px', fontSize: 10.5,
+            color: luz.verde ? '#15803D' : '#92400E', lineHeight: 1.5, marginBottom: 9,
+          }}>
+            <strong>{luz.verde ? 'Luz verde para pasar a Activa' : 'Todavía no hay luz verde'}</strong>
+            <div>{luz.motivo}</div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            {campo('fechaInicio', 'Fecha del alta', 'date')}
+            {campo('sesiones', 'Sesiones realizadas', 'number')}
+          </div>
+          <div style={{ marginBottom: 8 }}>
+            <span style={{ ...fs.lbl, fontSize: 9 }}>Observaciones del profesional</span>
+            <textarea value={f.observaciones} onChange={e => set('observaciones', e.target.value)}
+              rows={3} style={{ ...inp, resize: 'vertical' }} />
+          </div>
+          <button onClick={() => imprimir(informeAltaHTML({
+            paciente, plan, resumenes, continuidad,
+            fechaAlta: f.fechaInicio, sesionesHechas: f.sesiones,
+            observaciones: f.observaciones,
+          }))} style={{ ...fs.btnP, fontSize: 11 }}>🖨 Imprimir alta clínica</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LA REEVALUACIÓN PERIÓDICA
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu, 08/12: "las evaluaciones periódicas que deben ser una parte comprimida
+// de la evaluación inicial y final".
+//
+// LA REGLA QUE HACE QUE ESTO NO SE DESINCRONICE NUNCA
+// Esta pantalla no tiene una lista propia de qué medir. La deriva de los
+// criterios de la fase en la que está cada región, con `medicionesQuePide`.
+// Si mañana cambiás un criterio, acá cambia solo. No hay un segundo lugar
+// que editar, porque no existe un segundo lugar.
+//
+// POR QUÉ ES CORTA, Y ES A PROPÓSITO
+// Dos criterios sobre el mismo dato se miden UNA vez. Una reevaluación que
+// repite mediciones es una reevaluación que no se hace: termina siendo la
+// evaluación inicial otra vez, dura cuarenta minutos y nadie la agenda.
+function Reevaluacion({ paciente, plan, evaluaciones = [], sesiones = [], fs }) {
+  const [abierto, setAbierto] = useState(false);
+  const [valores, setValores] = useState({});
+
+  const bloques = (plan?.fases_detalle || []).map(d => {
+    const faseActual = faseVigente(d, plan?.fecha_inicio);
+    const criterios = (faseActual?.criterios || []).filter(c => c && typeof c === 'object' && c.metrica);
+    return {
+      region: d.region, tejido: d.tejido || '',
+      fase: faseActual?.fase || '', faseLabel: faseActual?.label || faseActual?.fase || '',
+      criterios, mediciones: medicionesQuePide(criterios),
+    };
+  }).filter(b => b.mediciones.length);
+
+  // El contexto con el que se evalúa: la última evaluación de esa región, las
+  // sesiones, y lo que se acaba de cargar acá arriba de todo.
+  const ctxDe = (b) => {
+    const dela = (evaluaciones || []).filter(e => e && (!e.region || e.region === b.region));
+    const base = dela[dela.length - 1] || {};
+    const encima = valores[b.region] || {};
+    return {
+      ev: { ...base, ...encima, region: b.region },
+      region: b.region,
+      sesiones: (sesiones || []).filter(s2 => s2 && (!s2.region || s2.region === b.region)),
+      confirmaciones: encima.__confirmaciones || {},
+    };
+  };
+
+  const setVal = (region, campo, v) =>
+    setValores(p => ({ ...p, [region]: { ...(p[region] || {}), [campo]: v } }));
+
+  // Dónde escribe cada medición. Es el mismo nombre de campo que usa la
+  // evaluación completa, para que lo que se carga acá sea comparable con el
+  // día uno sin traducir nada.
+  const campoDe = (m) => {
+    if (m.metrica === 'eva') return 'eva_' + (m.ref === 'nocturno' ? 'nocturno' : m.ref === 'movimiento' ? 'movimiento' : 'reposo');
+    if (m.metrica === 'escala') return m.ref === 'odi' ? 'odi' : m.ref + '_score';
+    return null;   // las que se leen de estructuras (ROM, fuerza, tests) se miden en la evaluación completa
+  };
+
+  if (!bloques.length) return null;
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <button onClick={() => setAbierto(!abierto)} style={{ ...fs.btnG, fontSize: 11 }}>
+        📏 Reevaluación periódica · {bloques.reduce((a, b) => a + b.mediciones.length, 0)} mediciones
+      </button>
+
+      {abierto && (
+        <div style={{ border: '1px solid #E5E7EB', borderRadius: 9, padding: '12px 14px', marginTop: 9 }}>
+          <div style={{ fontSize: 10, color: '#6B7280', lineHeight: 1.5, marginBottom: 10 }}>
+            Esto es exactamente lo que los criterios de la fase actual necesitan medir, y nada más.
+            Si cambiás un criterio, esta lista cambia sola.
+          </div>
+
+          {bloques.map(b => {
+            const ctx = ctxDe(b);
+            const veredicto = evaluarFase(b.criterios, ctx);
+            const color = veredicto.veredicto === 'avanza' ? '#15803D'
+              : veredicto.veredicto === 'falta_medir' ? '#6B7280' : '#B45309';
+            return (
+              <div key={b.region} style={{ border: '1px solid #E5E7EB', borderRadius: 8, padding: '11px 13px', marginBottom: 9 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
+                  <div>
+                    <span style={{ fontSize: 12, fontWeight: 800 }}>{b.region}</span>
+                    <span style={{ fontSize: 10, color: '#6B7280' }}> · {b.faseLabel}</span>
+                  </div>
+                  <span style={{ fontSize: 10, fontWeight: 800, color }}>
+                    {veredicto.veredicto === 'avanza' ? 'Puede avanzar de fase'
+                      : veredicto.veredicto === 'falta_medir' ? 'Falta medir'
+                      : veredicto.veredicto === 'sin_criterios' ? 'Sin criterios' : 'Todavía no'}
+                  </span>
+                </div>
+
+                {b.mediciones.map(m => {
+                  const campo = campoDe(m);
+                  return (
+                    <div key={m.clave} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 11, fontWeight: 600 }}>
+                          {m.label}{m.ref ? ` · ${m.ref}` : ''}{m.lado ? ` · ${m.lado}` : ''}
+                        </div>
+                        <div style={{ fontSize: 9, color: '#6B7280' }}>
+                          {m.criterios.length > 1
+                            ? `decide ${m.criterios.length} criterios: ${m.criterios.join(' · ')}`
+                            : m.criterios[0]}
+                        </div>
+                      </div>
+                      {campo
+                        ? <input type="number" value={(valores[b.region] || {})[campo] ?? ''}
+                            onChange={e => setVal(b.region, campo, e.target.value)}
+                            style={{ ...fs.inp, width: 84, fontSize: 11 }} placeholder={m.unidad || '—'} />
+                        : <span style={{ fontSize: 9.5, color: '#92400E', width: 150, textAlign: 'right', lineHeight: 1.35 }}>
+                            se mide en la evaluación completa
+                          </span>}
+                    </div>
+                  );
+                })}
+
+                <div style={{ borderTop: '1px solid #F3F4F6', marginTop: 8, paddingTop: 7 }}>
+                  {veredicto.detalle.map((c, i) => (
+                    <div key={i} style={{ fontSize: 9.5, lineHeight: 1.45, color: c.estado === 'cumplido' ? '#15803D' : c.estado === 'pendiente' ? '#6B7280' : '#B45309' }}>
+                      {c.estado === 'cumplido' ? '✓' : c.estado === 'pendiente' ? '○' : '✗'} {c.detalle}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+
+          <div style={{ fontSize: 9.5, color: '#6B7280', lineHeight: 1.45, marginTop: 4 }}>
+            Lo que se carga acá no reemplaza la evaluación completa: la inicial y la final siguen siendo las
+            mismas, para poder comparar contra el día uno.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LO QUE VUELVE DEL GIMNASIO
+// ═══════════════════════════════════════════════════════════════════════════
+// La otra mitad del puente. Si en el gimnasio reaparece dolor y eso no llega
+// acá con su contexto, el paciente se evalúa de cero y se pierden las semanas
+// de trabajo que ya había.
+//
+// No cambia la fase solo: muestra el dato y propone qué hacer. La decisión
+// sigue siendo del fisio, igual que el pase de fase.
+function VueltaDelGimnasio({ plan, evaluaciones = [], incidencias = [], fs }) {
+  const resumenes = resumenClinico({ planes: [plan], evaluaciones });
+  const vuelta = vueltaDelPuente({ incidencias, resumenes });
+  if (!vuelta.length) return null;
+
+  const COLOR = { revisar_fase: '#B91C1C', evaluar_nuevo: '#B45309', solo_registrar: '#6B7280' };
+  const FONDO = { revisar_fase: '#FEF2F2', evaluar_nuevo: '#FFFBEB', solo_registrar: '#F9FAFB' };
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {vuelta.map(v => (
+        <div key={v.incidenciaId} style={{
+          background: FONDO[v.accion], border: `1px solid ${COLOR[v.accion]}44`,
+          borderLeft: `3px solid ${COLOR[v.accion]}`, borderRadius: 8, padding: '10px 13px', marginBottom: 7,
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, fontWeight: 800, color: COLOR[v.accion] }}>
+              ↩ {v.accionMeta.label} · {v.regionLabel}
+            </span>
+            {v.contexto.fecha && <span style={{ fontSize: 9.5, color: '#6B7280' }}>{v.contexto.fecha}</span>}
+          </div>
+          <div style={{ fontSize: 10.5, color: '#374151', lineHeight: 1.5 }}>{v.resumen}</div>
+          <div style={{ fontSize: 9.5, color: '#6B7280', lineHeight: 1.5, marginTop: 4 }}>
+            {[
+              v.contexto.ejercicio && `Ejercicio: ${v.contexto.ejercicio}`,
+              v.contexto.eva != null && `EVA ${v.contexto.eva}/10${v.contexto.semaforoAccion ? ` · ${v.contexto.semaforoAccion}` : ''}`,
+              v.contexto.momento && v.contexto.momento,
+              v.contexto.reportadoPor && `reportó ${v.contexto.reportadoPor}`,
+            ].filter(Boolean).join(' · ')}
+          </div>
+          {v.contexto.nota && (
+            <div style={{ fontSize: 9.5, color: '#374151', fontStyle: 'italic', marginTop: 3 }}>“{v.contexto.nota}”</div>
+          )}
+          <div style={{ fontSize: 9, color: '#6B7280', marginTop: 5 }}>{v.accionMeta.nota}</div>
+        </div>
+      ))}
     </div>
   );
 }
