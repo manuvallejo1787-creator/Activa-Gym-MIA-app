@@ -37,6 +37,7 @@ import { TESTS_ESP } from "./fisioMedidas.js";
 import { REGIONES, REHAB_DB, FASES_REHAB } from "./rehabDB.js";
 import { METRICAS, EJES, DIRECCION_ESCALA, medicionesQuePide } from "./fisioCriterios.js";
 import { ESTRATEGIA, ORDEN_ESTRATEGIA, esEstrategia, esNegocio, etiqueta, claveCatalogo } from "./fases.js";
+import { DOSIS_FASE } from "./planClinicoMotor.js";
 
 // Las fases clínicas de rehabilitación. NO son las del Método Activa Integra.
 // Manu fue explícito: "criterios de avance de fases (no del método activa
@@ -650,6 +651,22 @@ export function reevaluacionDeFase(validacion, region, fase) {
 //
 // Es pura a propósito: recibe datos y devuelve datos. Así se puede probar sin
 // navegador, que es lo que faltó la primera vez.
+
+// El dolor de partida de la evaluación: el peor de reposo y movimiento.
+// `Number('')` da 0 y `'' ?? x` devuelve el vacío, así que los dos se miran
+// con la pregunta explícita de si hay un número cargado. Es el mismo descuido
+// que firmó un tratamiento en "$ 0" y que hizo avanzar fases con "≥ 0".
+function evaDePartida(ev) {
+  const n = (v) => {
+    if (v === null || v === undefined || String(v).trim() === '') return null;
+    const x = Number(v);
+    return Number.isFinite(x) ? x : null;
+  };
+  const vals = [n(ev?.eva_reposo), n(ev?.eva_movimiento ?? ev?.eva_mov)]
+    .filter(v => v !== null);
+  return vals.length ? Math.max(...vals) : null;
+}
+
 export function planDesdePropuesta({
   analisis, validacion, evaluacion = {}, porRegion = [],
   pacienteId = null, fechaInicio = null, nombre = '',
@@ -684,6 +701,17 @@ export function planDesdePropuesta({
         objetivo: f.objetivo || '',
         semanaDesde: semana,
         semanaHasta: semana + dur - 1,
+        semanas: dur,
+        // LA DOSIS DE LA FASE, QUE YO NO ESTABA PONIENDO (10/12/2026)
+        // Manu: "Al intentar abrir las sesiones me da este error" —
+        // `Cannot read properties of undefined (reading 'series')`. La
+        // pantalla del plan imprime `f.dosis.series`, y los planes que arma
+        // el razonador salían sin `dosis`: la agregaba el generador viejo y
+        // yo no la copié.
+        // No la inventa la IA ni se guarda a mano: es determinista por
+        // estrategia, y de acá sale además el "hasta dónde puede doler" de la
+        // regla de protocolos claros. Sin esto, esa regla no tenía umbral.
+        dosis: DOSIS_FASE[f.fase] || null,
         criterios: criteriosDe(reg.region, f.fase),
         no_hacer: Array.isArray(f.no_hacer) ? f.no_hacer : [],
         // Los ejercicios los pone el paso 3. Queda la lista vacía para que la
@@ -700,6 +728,14 @@ export function planDesdePropuesta({
       // El tejido es el de ESA región, no el del plan. Era el error del plan
       // de Natalia: un solo tejido copiado en los cuatro bloques.
       tejido: ctx.tejido || '',
+      // EL DOLOR DE PARTIDA (10/12/2026)
+      // La pantalla del plan lo muestra y el informe de alta lo guarda como
+      // `evaInicial`: es el "de cuánto partió" contra el que se mide el logro.
+      // Sin esto el alta decía "sin medir" aunque el dolor estuviera medido.
+      // Manda el PEOR de reposo y movimiento, igual que el resto del sistema:
+      // el motor viejo tomaba el de movimiento y, si estaba vacío, se quedaba
+      // con el texto vacío en lugar de pasar al de reposo.
+      eva: evaDePartida(evaluacion),
       rangoLesion: ctx.rango || null,
       faseTejido: ctx.faseTejido || null,
       faseInicial: reg.fase_partida || fases[0]?.fase || null,

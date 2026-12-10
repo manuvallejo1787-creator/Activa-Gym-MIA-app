@@ -187,16 +187,26 @@ export default function PlanClinico({
 
       {planes.map(p => (
         <div key={p.id}>
-          <ResumenPlan plan={p} sesiones={sesiones} regionesList={regionesList} fs={fs}
-            onEditar={() => setEditando(p)}
-            onEliminar={() => { if (confirm(`¿Eliminar "${p.nombre}"? No se puede deshacer.`)) deletePlan(p.id); }} />
+          {/* Cada pieza con su límite. El 10/12 un `f.dosis.series` sin
+              guarda, en el resumen del plan, tiró la app entera dos veces en
+              una hora: la primera porque no había límite acá, la segunda
+              porque lo puse en tres paneles y me salteé estos dos. */}
+          <Limite nombre="Resumen del plan"
+            quePasa="Las sesiones y el resto del paciente siguen disponibles.">
+            <ResumenPlan plan={p} sesiones={sesiones} regionesList={regionesList} fs={fs}
+              onEditar={() => setEditando(p)}
+              onEliminar={() => { if (confirm(`¿Eliminar "${p.nombre}"? No se puede deshacer.`)) deletePlan(p.id); }} />
+          </Limite>
           {/* La grilla de sesiones solo tiene sentido sobre el plan activo: un
               plan cerrado no tiene sesión "que toca". */}
           {p.estado === 'activo' && (
-            <GrillaSesiones plan={p}
-              sesionesHechas={sesiones.filter(x => x.plan_clinico_id === p.id)}
-              onGuardar={(campos) => savePlan({ ...p, ...campos })}
-              fs={fs} />
+            <Limite nombre="Grilla de sesiones"
+              quePasa="El plan y su resumen siguen a la vista.">
+              <GrillaSesiones plan={p}
+                sesionesHechas={sesiones.filter(x => x.plan_clinico_id === p.id)}
+                onGuardar={(campos) => savePlan({ ...p, ...campos })}
+                fs={fs} />
+            </Limite>
           )}
         </div>
       ))}
@@ -855,10 +865,19 @@ function ResultadoGenerado({ res, lbl, onAplicar, guardando, fs }) {
                 {f.emoji} {f.label} <span style={{ color: GM, fontWeight: 400 }}>· semanas {f.semanaDesde}–{f.semanaHasta} ({f.semanas})</span>
               </div>
               <div style={{ fontSize: 10, color: GD, marginTop: 2, lineHeight: 1.45 }}>{f.objetivo}</div>
+              {/* Un plan sin dosis de fase ya no tira la pantalla: muestra qué
+                  le falta. Los planes viejos y los recién migrados pueden no
+                  tenerla, y eso no es motivo para no poder abrir el plan. */}
+              {f.dosis ? (
               <div style={{ fontSize: 9, color: NV, marginTop: 3, background: '#EFF6FF', borderRadius: 5, padding: '5px 7px', lineHeight: 1.5 }}>
                 <strong>Dosis:</strong> {f.dosis.series} × {f.dosis.reps} · {f.dosis.carga} · {f.dosis.frecuencia} · descanso {f.dosis.descanso}
                 <br /><em>{f.dosis.intencion}</em>
               </div>
+              ) : (
+              <div style={{ fontSize: 9, color: '#92400E', marginTop: 3, background: '#FFFBEB', borderRadius: 5, padding: '5px 7px', lineHeight: 1.5 }}>
+                Esta fase no tiene dosis cargada. Volvé a generar el plan desde el análisis y se completa sola.
+              </div>
+              )}
               {f.ejercicios.length > 0 && (
                 <div style={{ fontSize: 10, color: GD, marginTop: 4 }}>
                   <strong>{f.ejercicios.length} ejercicios:</strong> {f.ejercicios.slice(0, 4).map(e => e.nombre).join(' · ')}
