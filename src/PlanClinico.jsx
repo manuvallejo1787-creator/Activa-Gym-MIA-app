@@ -1175,7 +1175,10 @@ function Reevaluacion({ paciente, plan, evaluaciones = [], sesiones = [], fs }) 
                 })}
 
                 <div style={{ borderTop: '1px solid #F3F4F6', marginTop: 8, paddingTop: 7 }}>
-                  {veredicto.detalle.map((c, i) => (
+                  {/* `evaluarFase` devuelve `criterios`, NO `detalle`. Leer un
+                      nombre que la función nunca devolvió tiró la app entera:
+                      undefined.map(). 10/12/2026. */}
+                  {(veredicto.criterios || []).map((c, i) => (
                     <div key={i} style={{ fontSize: 9.5, lineHeight: 1.45, color: c.estado === 'cumplido' ? '#15803D' : c.estado === 'pendiente' ? '#6B7280' : '#B45309' }}>
                       {c.estado === 'cumplido' ? '✓' : c.estado === 'pendiente' ? '○' : '✗'} {c.detalle}
                     </div>
