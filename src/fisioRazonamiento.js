@@ -97,7 +97,9 @@ export function tablaRegiones(porRegion = []) {
   if (!porRegion.length) return '(sin regiones resueltas)';
   return porRegion.map(r => {
     const L = [`── ${(r.label || r.region).toUpperCase()} ──`];
-    L.push(`Tejido / hipótesis de trabajo: ${r.tejido || 'sin definir'}`);
+    L.push(r.tejido
+      ? `Tejido / hipótesis de trabajo: ${r.tejido}`
+      : `Tejido / hipótesis de trabajo: TODAVÍA NO HAY. El clínico no se decidió por una. PROPONÉ VOS cuál es la más probable para esta región, con qué la sostiene, y qué test la confirmaría.`);
     if (r.plazo) L.push(`Plazo biológico de ese tejido: ${r.plazo.semanas[0]} a ${r.plazo.semanas[1]} semanas — ${r.plazo.nota}`);
     L.push(`Hace cuánto empezó: ${r.rangoLabel || 'no se sabe'}`);
     L.push(`Fase de tejido: ${r.faseTejidoLabel || 'sin determinar'}${r.motivoFase ? ` (${r.motivoFase})` : ''}`);

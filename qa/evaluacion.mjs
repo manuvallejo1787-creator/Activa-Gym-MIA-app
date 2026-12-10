@@ -195,9 +195,25 @@ console.log('\n7. Cuándo puede empezar la etapa 2');
   const sinRegiones = listaParaRazonar({ motivo: 'Dolor' });
   ok(!sinRegiones.lista && /región/.test(sinRegiones.faltan[0]), 'sin regiones no se puede razonar');
 
+  // CAMBIÓ EL 10/12. Antes la falta de tejido BLOQUEABA el análisis, y era un
+  // error de diseño: el razonador sirve justamente cuando el clínico todavía
+  // no tiene la hipótesis. Pedirle que la escriba para dejarlo pensar es
+  // pedirle la respuesta para darle la pregunta.
   const sinTejido = listaParaRazonar({ regiones: ['hombro', 'codo'], motivo: 'Dolor', tejidos: { hombro: 'Tendinopatía' } });
-  ok(!sinTejido.lista, 'falta el tejido de una región y no está lista');
-  ok(sinTejido.faltan.some(f => /codo/.test(f)), 'y dice cuál: ' + sinTejido.faltan.join(' · '));
+  ok(sinTejido.lista === true, 'sin hipótesis en una región, el análisis IGUAL puede correr');
+  ok(sinTejido.avisos.some(a => /Codo/i.test(a)), 'pero avisa en cuál falta: ' + sinTejido.avisos.join(' · '));
+  ok(sinTejido.avisos.some(a => /proponer|propone/i.test(a)),
+    'diciendo que la IA la va a proponer, que es su trabajo');
+
+  // Lo que SÍ sigue bloqueando: un desacople de estrategia sin motivo escrito.
+  const desacopleMudo = listaParaRazonar({
+    regiones: ['hombro'], motivo: 'Dolor',
+    tejidos: { hombro: 'Tendinopatía' }, rangosLesion: { hombro: 'mas_3_meses' },
+    estrategias: { hombro: 'proteccion' },
+  });
+  ok(desacopleMudo.lista === false, 'un desacople de estrategia SIN motivo escrito sí bloquea');
+  ok(desacopleMudo.faltan.some(f => /desacople/.test(f)),
+    'porque es una decisión clínica que tiene que quedar fundamentada: ' + desacopleMudo.faltan.join(' · '));
 
   const sinMotivoConsulta = listaParaRazonar({ regiones: ['hombro'], tejidos: { hombro: 'Tendinopatía' } });
   ok(!sinMotivoConsulta.lista && sinMotivoConsulta.faltan.some(f => /motivo de consulta/.test(f)),

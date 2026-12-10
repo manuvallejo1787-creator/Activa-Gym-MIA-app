@@ -1048,10 +1048,18 @@ export function AIRazonadorEvaluacion({ evaluacion, paciente, resumenDeterminist
   return (
     <div style={{ marginBottom: 12 }}>
       {!listo.lista && (
-        <div style={{...C.caja, background:'#FFFBEB', borderColor:'#FCD34D'}}>
-          <div style={{fontSize:10.5,color:'#92400E',lineHeight:1.5}}>
-            Para razonar sobre esta evaluación falta: <strong>{listo.faltan.join(' · ')}</strong>.
+        <div style={{...C.caja, background:'#FEF2F2', borderColor:'#FCA5A5'}}>
+          <div style={{fontSize:10.5,color:'#991B1B',lineHeight:1.5}}>
+            Para razonar falta: <strong>{listo.faltan.join(' · ')}</strong>.
           </div>
+        </div>
+      )}
+      {/* Lo que falta pero NO bloquea. El razonador sirve justamente cuando
+          todavía no tenés la hipótesis: se lo decimos y la propone él. */}
+      {listo.lista && listo.avisos?.length > 0 && (
+        <div style={{...C.caja, background:'#FFFBEB', borderColor:'#FCD34D'}}>
+          {listo.avisos.map((a,i)=>(
+            <div key={i} style={{fontSize:10.5,color:'#92400E',lineHeight:1.5}}>• {a}</div>))}
         </div>
       )}
 

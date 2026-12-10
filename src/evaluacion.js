@@ -161,16 +161,29 @@ export function resolverTodasLasRegiones(ev) {
 // La etapa 2 no puede empezar con una evaluación a medias, pero tampoco puede
 // exigir que esté todo: el razonador justamente sirve para decir qué falta.
 // La línea está en que cada región elegida tenga al menos su tejido.
+// CORREGIDO EL 10/12/2026
+// Antes esto exigía un tejido por región para dejar correr el análisis, y era
+// un error de diseño: el razonador sirve JUSTAMENTE cuando el clínico todavía
+// no tiene la hipótesis. Exigirle que la escriba antes de poder pensar es
+// pedirle la respuesta para darle la pregunta.
+//
+// Ahora bloquean solo las dos cosas sin las cuales no hay nada que razonar:
+// una región elegida y el motivo de consulta. La falta de tejido pasa a ser
+// un AVISO que viaja al prompt: la IA sabe en qué regiones no hay hipótesis
+// todavía y propone una, que es su trabajo.
 export function listaParaRazonar(ev) {
   const regs = resolverTodasLasRegiones(ev);
   if (!regs.length) {
-    return { lista: false, faltan: ['elegir al menos una región'] };
+    return { lista: false, faltan: ['elegir al menos una región'], avisos: [] };
   }
-  const faltan = [];
+  const faltan = [], avisos = [];
   if (!(ev?.motivo || '').trim()) faltan.push('el motivo de consulta');
   regs.forEach(r => {
-    if (!r.tejido) faltan.push(`el tejido de ${r.label.toLowerCase()}`);
+    // Sin motivo escrito, un desacople de estrategia sí bloquea: es una
+    // decisión clínica que tiene que quedar fundamentada antes de usarse.
     if (r.faltaMotivo) faltan.push(`el motivo del desacople en ${r.label.toLowerCase()}`);
+    if (!r.tejido) avisos.push(`${r.label}: sin hipótesis todavía — el análisis va a proponer una.`);
+    else if (!r.rango) avisos.push(`${r.label}: falta hace cuánto empezó, así que no se propone estrategia.`);
   });
-  return { lista: faltan.length === 0, faltan };
+  return { lista: faltan.length === 0, faltan, avisos };
 }

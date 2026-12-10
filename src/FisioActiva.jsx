@@ -1552,6 +1552,19 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
                         </div>
                       ):<div style={{fontSize:10,color:GM}}>Sin tejidos tipificados para esta región.</div>}
 
+                      {/* ESCRIBIRLO A MANO (10/12/2026)
+                          Manu: "no estoy pudiendo añadir el tipo de tejido".
+                          Los botones de arriba NO son una lista pensada: salen
+                          de lo que indican los tests de esa región. Si el caso
+                          no cae en ninguno —"tendón/músculo y fascia", por
+                          ejemplo— no había dónde escribirlo, y sin tejido la
+                          IA no arrancaba. Una lista cerrada en clínica está
+                          mal: la hipótesis es del que atiende. */}
+                      <input
+                        value={act} onChange={e=>setTejidoRegion(rk,e.target.value)}
+                        placeholder="…o escribilo con tus palabras"
+                        style={{...fs.inp,marginTop:5,fontSize:10.5}}/>
+
                       {/* HACE CUÁNTO EMPEZÓ, POR REGIÓN — decisión de Manu del
                           08/12: por rangos, porque es lo que un paciente
                           contesta sin inventar, y "no sé" vale. */}
