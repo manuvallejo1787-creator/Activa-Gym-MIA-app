@@ -1162,13 +1162,25 @@ export function AIRazonadorEvaluacion({ evaluacion, paciente, resumenDeterminist
                   Duración total estimada: {prop.duracion_total_semanas} semanas</div>)}
             </div>)}
 
-          {/* LA ADUANA, A LA VISTA. Si la propuesta no sirve, se dice acá y el
-              botón no se habilita: un plan mal formado cuesta más que ninguno. */}
-          {validacion?.problemas?.length > 0 && (
+          {/* LA ADUANA, A LA VISTA Y SEPARADA EN DOS (10/12)
+              Antes cualquier problema apagaba el botón, y el cartel decía
+              "resolvé lo de arriba" señalando a la lista equivocada. Ahora:
+              los BLOQUEANTES impiden crear el plan —sin ellos no habría plan—
+              y los PROBLEMAS se aplican con el hueco marcado. */}
+          {validacion?.bloqueantes?.length > 0 && (
             <div style={{...C.caja, background:'#FEF2F2', borderColor:'#FCA5A5'}}>
-              <div style={{...C.h, color:'#991B1B'}}>La propuesta no se puede aplicar</div>
-              {validacion.problemas.map((p,i)=>(
+              <div style={{...C.h, color:'#991B1B'}}>Sin esto no se puede crear el plan</div>
+              {validacion.bloqueantes.map((p,i)=>(
                 <div key={i} style={{...C.p, color:'#991B1B'}}>• {p}</div>))}
+            </div>)}
+          {validacion?.problemas?.length > 0 && !validacion.bloqueantes?.length && (
+            <div style={{...C.caja, background:'#FFFBEB', borderColor:'#FCD34D'}}>
+              <div style={{...C.h, color:'#92400E'}}>Se aplica igual, pero con estos huecos</div>
+              {validacion.problemas.map((p,i)=>(
+                <div key={i} style={{...C.p, color:'#92400E'}}>• {p}</div>))}
+              <div style={{...C.p, color:'#92400E', marginTop:5, fontStyle:'italic'}}>
+                El plan se crea sin esa parte y queda anotada. Mejor un plan con un hueco señalado que ningún plan.
+              </div>
             </div>)}
           {validacion?.avisos?.length > 0 && (
             <div style={{...C.caja, background:'#FFFBEB', borderColor:'#FCD34D'}}>
@@ -1177,27 +1189,44 @@ export function AIRazonadorEvaluacion({ evaluacion, paciente, resumenDeterminist
                 <div key={i} style={{...C.p, color:'#92400E'}}>• {a}</div>))}
             </div>)}
 
-          {analisis.faltantes_evaluacion?.length > 0 && (
-            <div style={C.caja}><div style={C.h}>Qué le falta a la evaluación</div>
-              {analisis.faltantes_evaluacion.map((f,i)=>(
-                <div key={i} style={C.p}>• {typeof f==='string'?f:(f.que||f.falta)}</div>))}
-            </div>)}
 
           {aviso && (
             <div style={{...C.caja, background:aviso.ok?'#F0FDF4':'#FEF2F2',
                          borderColor:aviso.ok?'#86EFAC':'#FCA5A5'}}>
               <div style={{...C.p, color:aviso.ok?'#15803D':'#991B1B'}}>{aviso.texto}</div></div>)}
 
-          <button onClick={aplicar} disabled={aplicando || !validacion?.ok || !prop}
-            style={{ background:'#15803D', color:'#fff', border:'none', borderRadius:8,
-                     padding:'10px 16px', fontSize:11.5, fontWeight:700, width:'100%',
-                     opacity:(aplicando||!validacion?.ok||!prop)?0.45:1,
-                     cursor:(aplicando||!validacion?.ok||!prop)?'not-allowed':'pointer' }}>
-            {aplicando ? 'Creando el plan…' : '✅ Aplicar: crear el plan clínico'}
-          </button>
-          {!validacion?.ok && prop && (
-            <div style={{fontSize:9.5,color:'#6B7280',marginTop:5,lineHeight:1.45}}>
-              Resolvé lo de arriba y volvé a analizar. Un plan mal formado cuesta más que ninguno.
+          {(() => {
+            const frena = aplicando || !prop || validacion?.aplicable === false;
+            return (<>
+              <button onClick={aplicar} disabled={frena}
+                style={{ background:'#15803D', color:'#fff', border:'none', borderRadius:8,
+                         padding:'10px 16px', fontSize:11.5, fontWeight:700, width:'100%',
+                         opacity:frena?0.45:1, cursor:frena?'not-allowed':'pointer' }}>
+                {aplicando ? 'Creando el plan…' : '✅ Aplicar: crear el plan clínico'}
+              </button>
+              {frena && !aplicando && (
+                <div style={{fontSize:9.5,color:'#991B1B',marginTop:5,lineHeight:1.45}}>
+                  {validacion?.bloqueantes?.length
+                    ? `No se puede crear el plan: ${validacion.bloqueantes.join(' · ')}`
+                    : 'La propuesta no trajo ningún criterio con umbral, así que no habría nada que medir. Volvé a analizar.'}
+                </div>)}
+            </>);
+          })()}
+
+          {/* LO QUE LE FALTA A LA EVALUACIÓN — DEBAJO DEL BOTÓN, A PROPÓSITO
+              Manu, 10/12: "debería ser una sugerencia para optimizar el
+              razonamiento, pero no debería bloquear". Nunca bloqueó en el
+              código, pero estaba ARRIBA del botón gris y se leía como la
+              causa. El lugar en la pantalla es parte del mensaje. */}
+          {analisis.faltantes_evaluacion?.length > 0 && (
+            <div style={{...C.caja, marginTop:10, background:'#F8FAFC'}}>
+              <div style={C.h}>Para afinar el razonamiento — no frena nada</div>
+              <div style={{...C.p, color:'#6B7280', marginBottom:6}}>
+                Con estos datos el análisis sería más preciso. El plan se puede crear igual,
+                y si después los cargás, volvés a analizar y se actualiza.
+              </div>
+              {analisis.faltantes_evaluacion.map((f,i)=>(
+                <div key={i} style={C.p}>• {typeof f==='string'?f:(f.que||f.falta)}</div>))}
             </div>)}
         </div>
       )}

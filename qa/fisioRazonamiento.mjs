@@ -653,5 +653,75 @@ console.log('\n23. El constructor ya no re-propone los criterios');
   ok(!/"criterios": \[\s*\{\s*"eje"/.test(p), 'y ya NO le pide que proponga criterios: eso era el sistema duplicado');
 }
 
+
+console.log('\n24. QUÉ BLOQUEA Y QUÉ NO (10/12/2026)');
+{
+  // Manu: "Esa sección de lo que le falta a la evaluación debería ser una
+  // sugerencia para optimizar el razonamiento, pero no debería bloquear la
+  // aplicación del mismo y la posterior creación del plan."
+  //
+  // Tenía razón y me había pasado de estricto: cualquier problema apagaba el
+  // botón. Bloquear tiene sentido solo cuando el plan NO EXISTIRÍA. Lo demás
+  // se aplica con el hueco marcado: mejor un plan con un hueco señalado que
+  // ningún plan.
+
+  const buena = validarPropuesta(salidaBuena, CTX_REGIONES);
+  ok(buena.aplicable === true && buena.ok === true, 'una propuesta limpia se aplica');
+  ok(buena.bloqueantes.length === 0, 'y no tiene bloqueantes');
+
+  // UN CRITERIO SIN UMBRAL: es un problema, NO un bloqueante.
+  const sinUmbral = JSON.parse(JSON.stringify(salidaBuena));
+  sinUmbral.propuesta_plan.regiones[0].fases[0].criterios[0].umbral = null;
+  const v1 = validarPropuesta(sinUmbral, CTX_REGIONES);
+  ok(v1.ok === false, 'un criterio sin umbral sigue siendo un problema');
+  ok(v1.aplicable === true, 'PERO EL PLAN SE PUEDE CREAR IGUAL: el criterio roto queda afuera, marcado');
+  ok(v1.criterios.length === 7, 'y los otros 7 criterios entran enteros');
+
+  // UNA FASE COMERCIAL: problema, no bloqueante.
+  const conNegocio = JSON.parse(JSON.stringify(salidaBuena));
+  conNegocio.propuesta_plan.regiones[0].fases[0].fase = 'restaura';
+  const v2 = validarPropuesta(conNegocio, CTX_REGIONES);
+  ok(v2.ok === false && v2.aplicable === true,
+    'una fase comercial colada se marca, pero no impide crear el plan con el resto');
+
+  // LO QUE SÍ BLOQUEA: que no haya propuesta, o una región sin una sola fase.
+  const vacia = validarPropuesta({}, CTX_REGIONES);
+  ok(vacia.aplicable === false && vacia.bloqueantes.length === 1, 'sin propuesta no hay plan que crear');
+
+  const sinFases = JSON.parse(JSON.stringify(salidaBuena));
+  sinFases.propuesta_plan.regiones[0].fases = [];
+  const v3 = validarPropuesta(sinFases, CTX_REGIONES);
+  ok(v3.aplicable === false, 'una región sin una sola fase SÍ bloquea: el plan saldría con una región vacía');
+  ok(/no trae ninguna fase/.test(v3.bloqueantes[0]), 'y se dice cuál: ' + v3.bloqueantes[0]);
+
+  // Y si nada quedó medible, tampoco hay plan que valga.
+  const todosRotos = JSON.parse(JSON.stringify(salidaBuena));
+  todosRotos.propuesta_plan.regiones.forEach(r => r.fases.forEach(f => f.criterios.forEach(c => { c.umbral = null; })));
+  ok(validarPropuesta(todosRotos, CTX_REGIONES).aplicable === false,
+    'si NINGÚN criterio quedó con umbral, no se crea: un plan sin nada que medir no es un plan');
+}
+
+console.log('\n25. El plan se crea con los huecos anotados');
+{
+  const { planDesdePropuesta } = await import('../src/fisioRazonamiento.js');
+  const roto = JSON.parse(JSON.stringify(salidaBuena));
+  roto.propuesta_plan.regiones[0].fases[0].criterios[0].umbral = null;
+  const v = validarPropuesta(roto, CTX_REGIONES);
+
+  const { plan, problemas } = planDesdePropuesta({
+    analisis: roto, validacion: v, porRegion: CTX_REGIONES, pacienteId: 'pac1', fechaInicio: '2026-12-15',
+  });
+  ok(plan !== null, 'el plan se crea aunque la propuesta tenga problemas' + (plan ? '' : ': ' + problemas.join(' | ')));
+  ok(plan.propuesta_ia.huecos?.length > 0, 'y queda escrito en el plan QUÉ quedó incompleto');
+  ok(/umbral/.test(plan.propuesta_ia.huecos.join(' ')),
+    'para que nadie lo descubra dentro de tres semanas: ' + plan.propuesta_ia.huecos[0]);
+
+  const hombro = plan.fases_detalle.find(d => d.region === 'hombro');
+  ok(hombro.fases[0].criterios.length === 1, 'la fase afectada queda con el criterio bueno y sin el roto');
+
+  const sinNada = planDesdePropuesta({ analisis: {}, validacion: validarPropuesta({}, CTX_REGIONES) });
+  ok(sinNada.plan === null, 'pero sin propuesta sigue sin crearse nada');
+}
+
 console.log(fallos === 0 ? '\n✅ razonador clínico: todo pasa\n' : `\n❌ razonador clínico: ${fallos} fallo(s)\n`);
 process.exit(fallos === 0 ? 0 : 1);

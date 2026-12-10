@@ -356,12 +356,27 @@ sobre ella: pedí la medición en "faltantes_evaluacion".`;
 
 const OPERADORES_VALIDOS = ['>=', '<=', '==', 'negativo', 'positivo'];
 
+// QUÉ BLOQUEA Y QUÉ NO (revisado el 10/12/2026)
+// Manu: "no debería bloquear la aplicación del mismo y la posterior creación
+// del plan". Tenía razón y me pasé de estricto.
+//
+// Bloquear tiene sentido solo cuando el plan NO EXISTIRÍA: sin propuesta, o
+// con una región sin una sola fase. Todo lo demás —un criterio sin umbral,
+// una fase fuera de orden, una región que la IA no cubrió— se puede aplicar
+// igual: el plan sale SIN esa parte, marcada, y el clínico la completa. Es
+// mejor un plan con un hueco señalado que ningún plan.
+//
+// `bloqueantes` son los que impiden crear el plan. `problemas` son los que se
+// aplican con el hueco a la vista. Los dos se muestran; solo los primeros
+// apagan el botón.
 export function validarPropuesta(salida, porRegion = []) {
-  const problemas = [], avisos = [], criterios = [];
+  const bloqueantes = [], problemas = [], avisos = [], criterios = [];
   const prop = salida?.propuesta_plan;
 
   if (!prop || !Array.isArray(prop.regiones) || !prop.regiones.length) {
-    return { ok: false, problemas: ['El análisis no trajo propuesta de plan.'], avisos, criterios };
+    return { ok: false, aplicable: false,
+             bloqueantes: ['El análisis no trajo propuesta de plan.'],
+             problemas: ['El análisis no trajo propuesta de plan.'], avisos, criterios };
   }
 
   const esperadas = porRegion.map(r => r.region);
@@ -378,7 +393,13 @@ export function validarPropuesta(salida, porRegion = []) {
     const ctx = porRegion.find(r => r.region === reg.region);
     const fases = Array.isArray(reg.fases) ? reg.fases : [];
 
-    if (!fases.length) { problemas.push(`${nombre}: la propuesta no trae ninguna fase.`); return; }
+    if (!fases.length) {
+      // Sin una sola fase no hay nada que construir para esa región: esto sí
+      // bloquea, porque el plan saldría con una región vacía.
+      bloqueantes.push(`${nombre}: la propuesta no trae ninguna fase.`);
+      problemas.push(`${nombre}: la propuesta no trae ninguna fase.`);
+      return;
+    }
 
     // La primera fase tiene que ser la estrategia que ya rige para esa región.
     if (ctx?.estrategia) {
@@ -454,7 +475,13 @@ export function validarPropuesta(salida, porRegion = []) {
     });
   });
 
-  return { ok: problemas.length === 0, problemas, avisos, criterios };
+  return {
+    ok: problemas.length === 0,
+    // `aplicable` es lo que mira el botón: se puede crear el plan aunque haya
+    // problemas, siempre que exista algo que crear.
+    aplicable: bloqueantes.length === 0 && criterios.length > 0,
+    bloqueantes, problemas, avisos, criterios,
+  };
 }
 
 // ─── LA REGLA DE PROTOCOLOS CLAROS, HECHA EXIGIBLE ────────────────────────
@@ -582,8 +609,11 @@ export function planDesdePropuesta({
   if (!prop || !Array.isArray(prop.regiones) || !prop.regiones.length) {
     return { plan: null, problemas: ['El análisis no trajo una propuesta de plan que aplicar.'] };
   }
-  if (validacion && !validacion.ok) {
-    return { plan: null, problemas: validacion.problemas };
+  // Antes acá decía `!validacion.ok`, y bastaba un criterio sin umbral para
+  // que no se creara nada. Ahora solo frenan los bloqueantes: lo demás se
+  // aplica con el hueco marcado, y el clínico lo completa.
+  if (validacion && validacion.aplicable === false) {
+    return { plan: null, problemas: validacion.bloqueantes?.length ? validacion.bloqueantes : validacion.problemas };
   }
 
   const inicio = fechaInicio || new Date().toISOString().slice(0, 10);
@@ -646,8 +676,13 @@ export function planDesdePropuesta({
     objetivo_general: evaluacion?.objetivo || prop.orden_de_prioridad || '',
     estado: 'activo',
     // El análisis entero queda guardado AL LADO del plan, no en lugar de él:
-    // el informe lo imprime y la pantalla lo puede volver a mostrar.
-    propuesta_ia: { analisis, generado: new Date().toISOString() },
+    // el informe lo imprime y la pantalla lo puede volver a mostrar. Y con él
+    // van los huecos: si se aplicó con problemas, queda escrito cuáles, para
+    // que nadie descubra dentro de tres semanas que faltaba un criterio.
+    propuesta_ia: {
+      analisis, generado: new Date().toISOString(),
+      huecos: validacion?.problemas?.length ? validacion.problemas : null,
+    },
   };
 
   return { plan, problemas: [] };
