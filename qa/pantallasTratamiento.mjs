@@ -221,6 +221,16 @@ console.log('\n3. La sesión que se está dando');
   ok(r1.html.includes('☑'),
     'con el ejercicio que se hizo ya marcado: lo guardado se vuelve a leer');
 
+  // EL EJE NEURAL. La pantalla vieja de sesiones era su ÚNICO lugar de carga,
+  // y `fisioCriterios` compara el neural de una sesión contra el de la
+  // anterior para decidir el pase de fase: es el criterio 2 del documento de
+  // Manu, el que él marca como "especialmente importante". Al borrar esa
+  // pantalla, esto se habría vuelto imposible de cumplir, en silencio.
+  ok(r.html.includes('Síntomas neurales'),
+    'LA SESIÓN PERMITE CARGAR LOS SÍNTOMAS NEURALES: sin esto, borrar la pantalla vieja mataba el criterio de pase de fase');
+  ok(/pase de fase/.test(r.html),
+    'y explica que con una sola sesión cargada el criterio queda pendiente, en lugar de darlo por bueno');
+
   // Una sesión que no existe: ni pantalla en blanco ni objeto a medias.
   const r9 = dibujar(EjecutarSesion, { ...base, n: 99 });
   ok(!r9.error && r9.html.includes('no existe'),

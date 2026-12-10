@@ -32,6 +32,7 @@ import {
   tratamientosDe, agendaDelPlan, sesionParaEjecutar, filaDeSesion,
 } from "./tratamiento.js";
 import { etiquetaRegion } from "./fisioMedidas.js";
+import { IRRADIACION, IRRADIACION_LABEL } from "./fisioCriterios.js";
 
 const NV = '#0A3D62', TL = '#1BAA86';
 const WH = '#FFFFFF', BG = '#F0F4F8', GL = '#E2E8F0';
@@ -489,6 +490,13 @@ export function EjecutarSesion({
   const [notas, setNotas] = useState(s?.notas || '');
   const [hechos, setHechos] = useState(() => new Set(yaHechos));
   const [medidas, setMedidas] = useState({});
+  // LOS SÍNTOMAS NEURALES (portados de la pantalla vieja el 10/12/2026)
+  // No es un campo más: `fisioCriterios` compara el neural de ESTA sesión
+  // contra el de la anterior, y es el criterio 2 del documento de Manu, el que
+  // él marca como "especialmente importante". La pantalla vieja era su ÚNICO
+  // lugar de carga: borrarla sin traer esto habría dejado el eje neural
+  // imposible de cumplir, en silencio y para siempre.
+  const [neural, setNeural] = useState(s?.neural || null);
   const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState(null);
 
@@ -514,7 +522,7 @@ export function EjecutarSesion({
     const { fila, problemas, resumen } = filaDeSesion({
       plan, sesion: s, pacienteId: paciente.id, fecha,
       evaInicio: evaIni, evaFin: evaFin,
-      realizados: [...hechos], notas, mediciones: medidas,
+      realizados: [...hechos], notas, mediciones: medidas, neural,
       sesionId: s.sesionId,
     });
     if (!fila) { setAviso({ mal: true, texto: problemas.join(' ') }); return; }
@@ -639,7 +647,53 @@ export function EjecutarSesion({
             En esta fase el dolor no debería pasar de {s.evaRango.max}/10 durante el trabajo.
           </div>
         )}
-        <div style={{ marginTop: 9 }}>
+        {/* Tres preguntas que el sistema SÍ puede comparar entre sesiones.
+            Como texto libre en "qué pasó", "no aumentó la irradiación distal"
+            no se puede leer: el criterio quedaba tildado a ojo. */}
+        <div style={{ marginTop: 11, paddingTop: 10, borderTop: `1px dashed ${GL}` }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+            <span style={lbl}>Síntomas neurales</span>
+            {!neural && (
+              <button type="button" style={btn(NV)}
+                onClick={() => setNeural({ irradiacion: 'no', parestesias: false, perdida_fuerza: false })}>
+                + Registrar
+              </button>
+            )}
+          </div>
+          {!neural ? (
+            <div style={{ fontSize: 10, color: GM, lineHeight: 1.5 }}>
+              Sin registrar. Hacen falta dos sesiones cargadas para comparar; mientras
+              no estén, el criterio neural queda pendiente y no habilita el pase de fase.
+            </div>
+          ) : (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'flex-end' }}>
+                <div>
+                  <span style={lbl}>Hasta dónde irradia</span>
+                  <select value={neural.irradiacion || 'no'} style={input}
+                    onChange={e => setNeural(n => ({ ...n, irradiacion: e.target.value }))}>
+                    {IRRADIACION.map(k => <option key={k} value={k}>{IRRADIACION_LABEL[k]}</option>)}
+                  </select>
+                </div>
+                <button type="button" onClick={() => setNeural(null)} style={btn(RJ)}>Quitar</button>
+              </div>
+              <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
+                <label style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={!!neural.parestesias}
+                    onChange={e => setNeural(n => ({ ...n, parestesias: e.target.checked }))} />
+                  Parestesias nuevas
+                </label>
+                <label style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={!!neural.perdida_fuerza}
+                    onChange={e => setNeural(n => ({ ...n, perdida_fuerza: e.target.checked }))} />
+                  Pérdida de fuerza
+                </label>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div style={{ marginTop: 11 }}>
           <span style={lbl}>Qué pasó en la sesión</span>
           <textarea value={notas} onChange={e => setNotas(e.target.value)} rows={3}
             placeholder="Cómo toleró, qué hubo que bajar, qué dijo el paciente."

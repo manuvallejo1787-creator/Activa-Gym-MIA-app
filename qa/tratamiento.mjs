@@ -172,6 +172,21 @@ console.log('\n5. Dar la sesión: qué lleva y qué se guarda');
   ok(leerLista('Isométrico cuádriceps · Elevación pierna extendida') === null,
     'y una fila vieja, escrita en prosa, se lee como "sin registro detallado" en lugar de romper');
   ok(fila.numero_sesion === 1, 'la sesión queda numerada en la cuenta vieja, que es la que mira la línea de tiempo');
+
+  // EL EJE NEURAL VIAJA COMO OBJETO. La columna `neural` sí es jsonb, al
+  // contrario de las listas: `fisioCriterios` lee `s.neural.irradiacion`
+  // directo, así que mandarlo como texto lo habría dejado inservible.
+  {
+    const conNeural = filaDeSesion({
+      plan: PLAN(), sesion: s, pacienteId: 'pac1', fecha: HOY,
+      neural: { irradiacion: 'hasta_codo', parestesias: true, perdida_fuerza: false },
+    });
+    ok(conNeural.fila.neural?.irradiacion === 'hasta_codo',
+      'los síntomas neurales van como objeto, que es cómo los lee el motor de criterios');
+    const sinNeural = filaDeSesion({ plan: PLAN(), sesion: s, pacienteId: 'pac1', fecha: HOY });
+    ok(sinNeural.fila.neural === null,
+      'y sin cargar quedan en null: el criterio queda PENDIENTE, nunca "estable por defecto"');
+  }
   ok(resumen === '1 de 2 ejercicios', 'y el resumen ya viene armado: ' + resumen);
   ok(fila.eva_inicio === 5 && fila.eva_fin === 3, 'con los dos EVA');
   ok(fila.notas.includes('pendular'), 'y la nota libre');

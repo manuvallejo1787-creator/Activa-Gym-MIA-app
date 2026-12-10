@@ -211,616 +211,32 @@ const fs={
 // onUpdateGymClient = callback para actualizar semáforo/nivel en la app de gym
 // ══════════════════════════════════════════════════════════════════════════
 
-// ── SesionClienteComp — external component (hooks: useState + useSesionesClinicas) ──
-function SesionClienteComp({ paciente, reglas=[], planesClinicos=[] }) {
-  const { sesiones, saveSesion, deleteSesion } = useSesionesClinicas(paciente?.id || null);
-  // Prescripción del plan clínico para la fecha de la sesión: en qué semana
-  // estamos, qué fase corresponde a cada región y qué ejercicios van hoy.
-  // Determinista, por el mismo motivo que el plan del gym: con varios activos
-  // .find() devolvía uno al azar según el orden de la consulta.
-  const planActivo = useMemo(()=>{
-    const act=(planesClinicos||[]).filter(p=>p.estado==='activo');
-    if(!act.length)return null;
-    const hoy=new Date().toISOString().slice(0,10);
-    const fi=p=>p.fecha_inicio||'0000-00-00';
-    const emp=act.filter(p=>fi(p)<=hoy).sort((a,b)=>fi(b).localeCompare(fi(a)));
-    return emp[0]||act.slice().sort((a,b)=>fi(a).localeCompare(fi(b)))[0];
-  },[planesClinicos]);
-  const [showForm, setShowForm] = useState(false);
-  const [filtroReg, setFiltroReg] = useState('');
-  const [form, setF] = useState(null);
-  const [exEditando, setExEditando] = useState(''); // para input nuevo ejercicio
-
-  const NV2='#0A3D62', TL2='#1BAA86', WH2='#FFFFFF';
-  const G1c='#F4F4F4', G2c='#E0E0E0', G3c='#999999', G4c='#555555';
-  const GN2='#16A34A', AM2='#D97706', RJ2='#DC2626';
-
-  const faseColors = { restaura:'#374151', activa:'#1D4ED8', potencia:'#7C3AED', rinde:'#CC0000' };
-  const faseLabels = { restaura:'🔴 RESTAURA', activa:'🟡 ACTIVA', potencia:'🟣 POTENCIA', rinde:'🔥 RINDE' };
-
-  // Obtener fase y región del paciente desde su última evaluación
-  // MULTI-REGIÓN. Antes: ultimaEval = evaluaciones.slice(-1)[0], o sea la
-  // última cargada sea de la región que sea. Un paciente con hombro y lumbar
-  // en paralelo perdía una de las dos: la más vieja dejaba de existir para el
-  // protocolo, la fase y las restricciones al gym.
-  // La base siempre soportó varias evaluaciones por paciente con `region`
-  // distinta; lo que colapsaba era esta línea.
-  const evalsPorRegion = useMemo(()=>{
-    const m={};
-    (paciente?.evaluaciones||[]).forEach(e=>{const k=e.region||'lumbar';(m[k]=m[k]||[]).push(e);});
-    Object.keys(m).forEach(k=>m[k].sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||'')));
-    return m;
-  },[paciente]);
-  const regionesTratadas = useMemo(()=>Object.keys(evalsPorRegion),[evalsPorRegion]);
-  const [regionSel,setRegionSel] = useState(null);
-  const regionFoco = (regionSel&&evalsPorRegion[regionSel])
-    ? regionSel
-    : (paciente?.evaluaciones?.slice(-1)[0]?.region || paciente?.region || 'lumbar');
-  const ultimaEval = (evalsPorRegion[regionFoco]||[]).slice(-1)[0] || paciente?.evaluaciones?.slice(-1)[0];
-  const faseActual  = ultimaEval?.fase || 'restaura';
-  const regionActual = (ultimaEval?.region || paciente?.region || 'lumbar').toLowerCase();
-
-  // ── Auto-cargar ejercicios del protocolo según región y fase ─────────────
-  // `protocoloInfo` trae { ejercicios, aviso }. `protocoloEjercicios` es la
-  // lista sola, que es lo que miran los cinco lugares que ya existían.
-  const protocoloInfo = useMemo(() => {
-    // FIX: acá se consultaba PROT_SESION con `faseActual`, que es la fase de
-    // NEGOCIO (restaura/activa/potencia/rinde), cuando las claves del catálogo
-    // son las fases CLÍNICAS (aguda/subaguda/cronica). prot['restaura'] nunca
-    // existió, así que este catálogo de 10 regiones × 3 fases NUNCA devolvió
-    // un solo ejercicio desde que se escribió.
-    const regionKey = regionActual.replace(/\s+/g,'_');
-    const prot = PROT_SESION[regionKey] || PROT_SESION[regionActual] || {};
-    // La traducción estrategia → clave del catálogo vive en fases.js y en
-    // ningún otro lado. Si lo guardado no es una estrategia clínica (por
-    // ejemplo una fase comercial de un plan viejo), NO se traduce sola: se
-    // devuelve la lista vacía con el aviso, para que la pantalla lo diga en
-    // vez de cargar ejercicios de una fase que no corresponde.
-    const norm = normalizarEstrategia(ultimaEval?.faseRehab);
-    if (!norm.estrategia) return { ejercicios: [], aviso: norm.aviso };
-    const ejercs = prot[norm.clave] || [];
-    return {
-      aviso: null,
-      ejercicios: ejercs.map((nombre, i) => ({ id: 'prot_' + i, nombre, activo: true, editado: false, fase: norm.estrategia })),
-    };
-  }, [regionActual, ultimaEval]);
-  const protocoloEjercicios = protocoloInfo.ejercicios;
-
-  // ── Auto-cargar criterios de avance según fase ───────────────────────────
-  // Antes tomaba directo FASES_METODO[faseActual].criterios_avance — eso es
-  // el criterio de fase de NEGOCIO (incluye Y-Balance/FMS en activa/potencia,
-  // pensado para el gym). Acá lo que corresponde es el protocolo CLÍNICO de
-  // rehab de esta lesión puntual (protección → carga progresiva → retorno
-  // funcional), específico a la región y al tejido sospechado del paciente.
-  const criteriosProtocolo = useMemo(() => {
-    // La estrategia de la región que se está mirando, derivada de su tejido.
-    const faseRehabKey=resolverRegion(ultimaEval||{},regionActual).estrategia;
-    if(!faseRehabKey)return [];
-    const tejido=(ultimaEval?.tejidos?.[regionActual])||ultimaEval?.tejidoSospechado||'';
-    const romPct=ultimaEval?calcROMpct(ultimaEval.rom,regionActual):null;
-    const protocolo=generarProtocoloRehab(regionActual,tejido,ultimaEval?.objetivo||'',ultimaEval?.eva_reposo,romPct);
-    const faseObj=protocolo.find(f=>f.k===faseRehabKey);
-    return faseObj?faseObj.criterios:[];
-  }, [faseActual, regionActual, ultimaEval]);
-
-  const evaColor = (v) => v<=3?GN2:v<=6?AM2:RJ2;
-  const evaLabel = (v) => v===0?'Sin dolor':v<=3?'Leve':v<=6?'Moderado':'Severo';
-
-  const newForm = () => ({
-    id: 'sc_' + Date.now().toString(36),
-    fecha: new Date().toISOString().split('T')[0],
-    numero_sesion: sesiones.length + 1,
-    fase: faseActual,
-    region: regionActual,
-    eva_inicio: 0,
-    eva_fin: 0,
-    // Síntomas neurales estructurados. Hacen exigible el criterio 2 de avance
-    // de fase; como texto libre en `respuesta` solo se podía tildar a mano.
-    // Arranca en null a propósito: null = sin registrar, que el evaluador lee
-    // como pendiente. Si arrancara en "no" diría que no hay irradiación sin
-    // que nadie la haya mirado.
-    neural: null,
-    objetivo_sesion: ultimaEval?.objetivos_tratamiento || '',
-    // Auto-carga ejercicios del protocolo como array editable
-    ejercicios_lista: [...protocoloEjercicios],
-    respuesta: '',
-    // Auto-carga criterios como strings editables
-    criterios_lista: criteriosProtocolo.map((c, i) => ({ id: 'cr_'+i, texto: c, cumplido: false })),
-    avance_fase: false,
-    notas: '',
-    proxima_sesion: '',
-  });
-
-  const s2 = {
-    inp: {width:'100%',border:`1px solid ${G2c}`,borderRadius:5,padding:'5px 8px',fontSize:11,background:WH2,outline:'none'},
-    lbl: {display:'block',fontSize:9,color:G3c,textTransform:'uppercase',letterSpacing:'.04em',marginBottom:3,fontWeight:700},
-    sel: {border:`1px solid ${G2c}`,borderRadius:5,padding:'5px 8px',fontSize:11,background:WH2,outline:'none'},
-    card: {background:WH2,borderRadius:8,padding:12,marginBottom:8,border:`1px solid ${G2c}`},
-    btnR: {background:RJ2,color:WH2,border:'none',borderRadius:5,padding:'6px 12px',fontSize:11,fontWeight:700,cursor:'pointer'},
-    btnG: {background:WH2,color:G4c,border:`1px solid ${G2c}`,borderRadius:5,padding:'5px 10px',fontSize:11,cursor:'pointer'},
-    btnTl: {background:TL2,color:WH2,border:'none',borderRadius:5,padding:'6px 12px',fontSize:11,fontWeight:700,cursor:'pointer'},
-  };
-
-  const setEx = (id, key, val) => setF(f => ({
-    ...f, ejercicios_lista: f.ejercicios_lista.map(e => e.id===id ? {...e,[key]:val,editado:true} : e)
-  }));
-  const removeEx = (id) => setF(f => ({...f, ejercicios_lista: f.ejercicios_lista.filter(e=>e.id!==id)}));
-  const addEx = (nombre) => {
-    if (!nombre.trim()) return;
-    setF(f => ({...f, ejercicios_lista:[...f.ejercicios_lista,{id:'add_'+Date.now(),nombre:nombre.trim(),activo:true,editado:true,tipo:tipoItemRehab(nombre),series:'3',reps:'10-12',tiempo:'',carga:'',notas:''}]}));
-    setExEditando('');
-  };
-  const setCrit = (id, key, val) => setF(f => ({
-    ...f, criterios_lista: f.criterios_lista.map(cr => cr.id===id ? {...cr,[key]:val} : cr)
-  }));
-  const removeCrit = (id) => setF(f => ({...f, criterios_lista: f.criterios_lista.filter(cr=>cr.id!==id)}));
-  const addCrit = (texto) => {
-    if (!texto.trim()) return;
-    setF(f => ({...f, criterios_lista:[...f.criterios_lista,{id:'cr_add_'+Date.now(),texto:texto.trim(),cumplido:false}]}));
-  };
-
-  const cumplidos = form?.criterios_lista?.filter(cr=>cr.cumplido).length || 0;
-  const totalCrit = form?.criterios_lista?.length || 0;
-  const pctCumplido = totalCrit>0 ? Math.round(cumplidos/totalCrit*100) : 0;
-
-  if (showForm && form) {
-    const set = (k, v) => setF(f => ({...f, [k]: v}));
-    return (
-      <div>
-        <div style={{...s2.card, borderLeft:`3px solid ${TL2}`}}>
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
-            <div style={{fontWeight:800,fontSize:13}}>📝 Sesión #{form.numero_sesion} — {faseLabels[form.fase]} · {form.region}</div>
-            <button onClick={()=>setShowForm(false)} style={s2.btnG}>← Volver</button>
-          </div>
-
-          {/* Fecha, fase, objetivo */}
-          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 2fr',gap:8,marginBottom:10}}>
-            <div><span style={s2.lbl}>Fecha</span><DateInput value={form.fecha} onChange={v=>set('fecha',v)} style={s2.inp}/></div>
-            <div><span style={s2.lbl}>N° de sesión</span><input type="number" value={form.numero_sesion} onChange={e=>set('numero_sesion',parseInt(e.target.value)||1)} style={s2.inp}/></div>
-            <div><span style={s2.lbl}>Objetivo de la sesión</span><input value={form.objetivo_sesion} onChange={e=>set('objetivo_sesion',e.target.value)} placeholder="Ej: reducir EVA, mejorar ROM..." style={s2.inp}/></div>
-          </div>
-
-          {/* EVA */}
-          <div style={{background:G1c,borderRadius:7,padding:'10px 12px',marginBottom:8}}>
-            <div style={{fontSize:11,fontWeight:700,marginBottom:8}}>📊 EVA — Escala de dolor (0–10)</div>
-            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}}>
-              {[['eva_inicio','Entrada'],['eva_fin','Salida']].map(([k,lbl])=>(
-                <div key={k}>
-                  <span style={s2.lbl}>{lbl}</span>
-                  <div style={{display:'flex',alignItems:'center',gap:8}}>
-                    <input type="range" min="0" max="10" value={form[k]} onChange={e=>set(k,parseInt(e.target.value))}
-                      style={{flex:1,accentColor:evaColor(form[k])}}/>
-                    <span style={{fontSize:20,fontWeight:800,color:evaColor(form[k]),minWidth:22}}>{form[k]}</span>
-                  </div>
-                  <div style={{fontSize:9,color:evaColor(form[k]),fontWeight:700}}>{evaLabel(form[k])}</div>
-                </div>
-              ))}
-            </div>
-            {form.eva_fin!==form.eva_inicio&&(
-              <div style={{marginTop:6,fontSize:10,fontWeight:700,color:form.eva_fin<form.eva_inicio?GN2:RJ2}}>
-                {form.eva_fin<form.eva_inicio?`↓ Mejoró ${form.eva_inicio-form.eva_fin} pto/s en sesión`:`↑ Empeoró ${form.eva_fin-form.eva_inicio} pto/s`}
-              </div>
-            )}
-
-            {/* ── SÍNTOMAS NEURALES ─────────────────────────────────────────
-                El criterio 2 de avance de fase: no avanzar si aparece mayor
-                irradiación distal, parestesias nuevas o pérdida de fuerza.
-                Antes esto se escribía en `respuesta` como texto libre y el
-                criterio solo podía tildarse a mano, que no es distinto de la
-                frase de texto que teníamos. Con estos tres campos el sistema
-                compara esta sesión contra la anterior y el pase de fase deja
-                de decidirse a ojo. */}
-            <div style={{marginTop:10,paddingTop:10,borderTop:`1px dashed ${GL}`}}>
-              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:5}}>
-                <span style={fs.lbl}>⚡ Síntomas neurales</span>
-                {!form.neural&&(
-                  <button type="button" onClick={()=>setF(f=>({...f,neural:{irradiacion:'no',parestesias:false,perdida_fuerza:false}}))}
-                    style={{...s2.btnG,fontSize:10}}>+ Registrar</button>
-                )}
-              </div>
-              {!form.neural
-                ? <div style={{fontSize:10,color:GM}}>Sin registrar. Mientras no se cargue en dos sesiones, el criterio neural queda pendiente y no habilita el pase de fase.</div>
-                : (
-                <div>
-                  <div style={{display:'grid',gridTemplateColumns:'1fr auto',gap:8,alignItems:'end'}}>
-                    <div>
-                      <span style={{...fs.lbl,fontSize:9}}>Irradiación</span>
-                      <select value={form.neural.irradiacion||'no'}
-                        onChange={e=>setF(f=>({...f,neural:{...f.neural,irradiacion:e.target.value}}))}
-                        style={fs.sel}>
-                        {IRRADIACION.map(k=><option key={k} value={k}>{IRRADIACION_LABEL[k]}</option>)}
-                      </select>
-                    </div>
-                    <button type="button" onClick={()=>setF(f=>({...f,neural:null}))}
-                      style={{...s2.btnG,fontSize:10,color:RJ}}>Quitar</button>
-                  </div>
-                  <div style={{display:'flex',gap:14,marginTop:7}}>
-                    <label style={{fontSize:11,display:'flex',alignItems:'center',gap:5,cursor:'pointer'}}>
-                      <input type="checkbox" checked={!!form.neural.parestesias}
-                        onChange={e=>setF(f=>({...f,neural:{...f.neural,parestesias:e.target.checked}}))}/>
-                      Parestesias
-                    </label>
-                    <label style={{fontSize:11,display:'flex',alignItems:'center',gap:5,cursor:'pointer'}}>
-                      <input type="checkbox" checked={!!form.neural.perdida_fuerza}
-                        onChange={e=>setF(f=>({...f,neural:{...f.neural,perdida_fuerza:e.target.checked}}))}/>
-                      Pérdida de fuerza
-                    </label>
-                  </div>
-                  <input value={form.neural.nota||''}
-                    onChange={e=>setF(f=>({...f,neural:{...f.neural,nota:e.target.value}}))}
-                    placeholder="Territorio, distancia, lo que quieras anotar..."
-                    style={{...fs.inp,marginTop:7,fontSize:10}}/>
-                  {/* El semáforo de carga de la sesión: el síntoma neural manda
-                      sobre el número de EVA. Un paciente con EVA 1 y parestesias
-                      nuevas es rojo, no verde. */}
-                  {(()=>{
-                    const sem=semaforoDeCarga(form.eva_fin, !!form.neural.parestesias||!!form.neural.perdida_fuerza);
-                    if(!sem)return null;
-                    return <div style={{marginTop:8,padding:'6px 10px',borderRadius:5,fontSize:10,
-                      background:sem.k==='verde'?'#DCFCE7':sem.k==='amarillo'?'#FEF3C7':'#FEF2F2',
-                      color:sem.color,fontWeight:700}}>
-                      {sem.rango} · {sem.accion}
-                      <div style={{fontWeight:400,color:'#555',marginTop:2}}>{sem.regla}</div>
-                    </div>;
-                  })()}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* GENERADOR IA DE PROTOCOLO */}
-
-
-          {/* EJERCICIOS DEL PROTOCOLO — auto-cargados, editables */}
-          <div style={{background:'#F0FDF4',border:'1px solid #86EFAC',borderRadius:7,padding:'10px 12px',marginBottom:8}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
-              <div style={{fontSize:11,fontWeight:700,color:GN2}}>
-                🏥 Ejercicios del protocolo — {form.region} · {faseLabels[form.fase]}
-                <span style={{fontSize:9,color:G3c,fontWeight:400,marginLeft:6}}>({form.ejercicios_lista.length} ejercicios)</span>
-              </div>
-            </div>
-            <div style={{display:'flex',flexDirection:'column',gap:4,marginBottom:6}}>
-              {form.ejercicios_lista.map(ej=>{
-                // Cada ítem lleva su dosis. La unidad depende del tipo:
-                // un isométrico y un estiramiento van en SEGUNDOS, un
-                // excéntrico en repeticiones, y una modalidad (crioterapia,
-                // educación) no lleva series ni carga.
-                const T={modalidad:['#6B7280','modalidad'],movilidad:['#7C3AED','movilidad'],ejercicio:['#16A34A','ejercicio']}[ej.tipo]||null;
-                const porTiempo=!!ej.tiempo&&!ej.reps;
-                return(
-                <div key={ej.id} style={{background:ej.activo?WH2:'#F9FAFB',borderRadius:6,padding:'6px 8px',border:`1px solid ${ej.activo?'#86EFAC':G2c}`,opacity:ej.activo?1:0.55}}>
-                  <div style={{display:'flex',gap:6,alignItems:'center'}}>
-                    <input type="checkbox" checked={ej.activo} onChange={e=>setEx(ej.id,'activo',e.target.checked)} style={{accentColor:TL2,flexShrink:0}}/>
-                    <input value={ej.nombre} onChange={e=>setEx(ej.id,'nombre',e.target.value)}
-                      style={{flex:1,minWidth:0,border:'none',background:'transparent',fontSize:11,fontWeight:600,outline:'none',color:ej.activo?G4c:G3c}}/>
-                    {ej.region&&<span style={{fontSize:8,color:G3c,flexShrink:0}}>{ej.region}</span>}
-                    {T&&<span style={{fontSize:8,color:T[0],border:`1px solid ${T[0]}55`,borderRadius:99,padding:'1px 6px',flexShrink:0}}>{T[1]}</span>}
-                    <button onClick={()=>removeEx(ej.id)} style={{background:'none',border:'none',color:G3c,cursor:'pointer',fontSize:14,lineHeight:1,padding:'0 2px',flexShrink:0}}>×</button>
-                  </div>
-                  {ej.tipo!=='modalidad'?(
-                    <div style={{display:'flex',gap:4,marginTop:4,alignItems:'center',flexWrap:'wrap'}}>
-                      <input value={ej.series||''} onChange={e=>setEx(ej.id,'series',e.target.value)} placeholder="series"
-                        style={{...s2.inp,fontSize:10,width:52,padding:'3px 5px',textAlign:'center'}}/>
-                      <span style={{fontSize:10,color:G3c}}>×</span>
-                      {porTiempo
-                        ? <input value={ej.tiempo||''} onChange={e=>setEx(ej.id,'tiempo',e.target.value)} placeholder="tiempo"
-                            style={{...s2.inp,fontSize:10,width:82,padding:'3px 5px',textAlign:'center'}}/>
-                        : <input value={ej.reps||''} onChange={e=>setEx(ej.id,'reps',e.target.value)} placeholder="reps"
-                            style={{...s2.inp,fontSize:10,width:70,padding:'3px 5px',textAlign:'center'}}/>}
-                      <button onClick={()=>{ if(porTiempo){setEx(ej.id,'reps','8-12');setEx(ej.id,'tiempo','');} else {setEx(ej.id,'tiempo','30-45 seg');setEx(ej.id,'reps','');} }}
-                        title="Cambiar entre repeticiones y tiempo"
-                        style={{background:'none',border:`1px solid ${G2c}`,color:G3c,borderRadius:4,fontSize:9,padding:'3px 6px',cursor:'pointer'}}>
-                        {porTiempo?'→ reps':'→ tiempo'}
-                      </button>
-                      <input value={ej.carga||''} onChange={e=>setEx(ej.id,'carga',e.target.value)} placeholder="carga / intención"
-                        style={{...s2.inp,fontSize:10,flex:1,minWidth:110,padding:'3px 5px'}}/>
-                    </div>
-                  ):(
-                    <div style={{display:'flex',gap:4,marginTop:4,alignItems:'center'}}>
-                      <input value={ej.tiempo||''} onChange={e=>setEx(ej.id,'tiempo',e.target.value)} placeholder="duración"
-                        style={{...s2.inp,fontSize:10,width:92,padding:'3px 5px',textAlign:'center'}}/>
-                      <span style={{fontSize:9,color:G3c,fontStyle:'italic'}}>sin series ni carga: es una indicación, no un ejercicio</span>
-                    </div>
-                  )}
-                  {ej.notas&&<div style={{fontSize:9,color:G3c,marginTop:3}}>{ej.notas}</div>}
-                </div>
-              );})}
-            </div>
-            {/* ── CONSTRUCTOR DE SESIÓN CLÍNICA ───────────────────────────
-                Misma lógica que el del gym: no inventa nada, toma lo ya
-                decidido (el plan por horizonte y la fase que corresponde a la
-                fecha de la sesión) y lo baja a ejercicios con dosis concreta. */}
-            {planActivo&&(
-              <div style={{background:'#F5F3FF',border:'1px solid #C4B5FD',borderRadius:7,padding:'9px 11px',marginBottom:7}}>
-                <div style={{fontSize:11,fontWeight:800,color:'#5B21B6'}}>⚡ Armar la sesión desde el plan clínico</div>
-                <div style={{fontSize:9,color:G4c,margin:'3px 0 7px',lineHeight:1.5}}>
-                  Trae los ejercicios de cada región con las series, repeticiones o tiempos
-                  de la fase que corresponde a esta fecha, más sus criterios de avance.
-                </div>
-                <button onClick={()=>{
-                    const r=generarSesionClinica({plan:planActivo,fecha:form.fecha,protSesion:PROT_SESION,custom:[]});
-                    if(r.avisos.length&&!r.ejercicios.length){alert(r.avisos.join('\n\n'));return;}
-                    const msg=`${r.resumen}\n\n${r.ejercicios.length} ejercicios · ${r.criterios.length} criterios`+
-                      (r.avisos.length?`\n\n⚠ ${r.avisos.join('\n⚠ ')}`:'')+
-                      `\n\n¿Agregarlos a la sesión?`;
-                    if(!confirm(msg))return;
-                    setF(p=>{
-                      const yaEstan=p.ejercicios_lista||[];
-                      const nuevos=r.ejercicios.filter(n=>!yaEstan.some(x=>x.nombre===n.nombre));
-                      const yaCrit=p.criterios_lista||[];
-                      return{...p,
-                        plan_clinico_id:planActivo.id,
-                        semana_plan:r.semana,
-                        ejercicios_lista:[...yaEstan,...nuevos],
-                        criterios_lista:yaCrit.length?yaCrit:r.criterios,
-                      };
-                    });
-                  }}
-                  style={{...s2.btnTl,fontSize:11,background:'#7C3AED',width:'100%'}}>
-                  Armar sesión de la semana {(prescripcionDeHoy(planActivo,form.fecha)||{}).semana||'—'}
-                </button>
-              </div>
-            )}
-            <div style={{display:'flex',gap:5}}>
-              <input value={exEditando} onChange={e=>setExEditando(e.target.value)}
-                onKeyDown={e=>e.key==='Enter'&&addEx(exEditando)}
-                placeholder="+ Agregar ejercicio personalizado..." style={{...s2.inp,fontSize:10,flex:1}}/>
-              <button onClick={()=>addEx(exEditando)} style={{...s2.btnTl,fontSize:10,padding:'4px 8px',whiteSpace:'nowrap'}}>Agregar</button>
-            </div>
-          </div>
-
-          {/* CRITERIOS DE AVANCE — auto-cargados del protocolo */}
-          <div style={{background:'#EFF6FF',border:'1px solid #93C5FD',borderRadius:7,padding:'10px 12px',marginBottom:8}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
-              <div style={{fontSize:11,fontWeight:700,color:NV2}}>📋 Criterios de avance de fase — {faseLabels[form.fase]}</div>
-              <div style={{fontSize:11,fontWeight:700,color:pctCumplido>=80?GN2:pctCumplido>=50?AM2:G4c}}>
-                {cumplidos}/{totalCrit} cumplidos ({pctCumplido}%)
-              </div>
-            </div>
-            {/* Barra progreso */}
-            <div style={{background:G2c,borderRadius:99,height:6,marginBottom:8,overflow:'hidden'}}>
-              <div style={{width:`${pctCumplido}%`,background:pctCumplido>=80?GN2:pctCumplido>=50?AM2:RJ2,height:'100%',borderRadius:99,transition:'width .4s'}}/>
-            </div>
-            <div style={{display:'flex',flexDirection:'column',gap:4,marginBottom:6}}>
-              {form.criterios_lista.map(cr=>(
-                <div key={cr.id} style={{display:'flex',gap:6,alignItems:'center',background:cr.cumplido?'#DCFCE7':WH2,borderRadius:5,padding:'4px 8px',border:`1px solid ${cr.cumplido?'#86EFAC':G2c}`}}>
-                  <input type="checkbox" checked={cr.cumplido} onChange={e=>setCrit(cr.id,'cumplido',e.target.checked)} style={{accentColor:GN2,flexShrink:0}}/>
-                  <input value={cr.texto} onChange={e=>setCrit(cr.id,'texto',e.target.value)}
-                    style={{flex:1,border:'none',background:'transparent',fontSize:11,outline:'none',color:cr.cumplido?GN2:G4c,textDecoration:cr.cumplido?'line-through':''}}/>
-                  <button onClick={()=>removeCrit(cr.id)} style={{background:'none',border:'none',color:G3c,cursor:'pointer',fontSize:14,lineHeight:1,padding:'0 2px',flexShrink:0}}>×</button>
-                </div>
-              ))}
-            </div>
-            <div style={{display:'flex',gap:5}}>
-              <input placeholder="+ Agregar criterio personalizado..." style={{...s2.inp,fontSize:10,flex:1}}
-                onKeyDown={e=>{if(e.key==='Enter'){addCrit(e.target.value);e.target.value='';}}}/>
-              <button onMouseDown={e=>{const input=e.currentTarget.previousSibling;addCrit(input.value);input.value='';}} style={{...s2.btnG,fontSize:10,padding:'4px 8px',whiteSpace:'nowrap'}}>Agregar</button>
-            </div>
-            {pctCumplido===100&&(
-              <div style={{marginTop:6,background:'#DCFCE7',border:'1px solid #86EFAC',borderRadius:5,padding:'6px 10px',fontSize:11,fontWeight:700,color:GN2}}>
-                ✅ Todos los criterios cumplidos — el paciente está listo para avanzar de fase
-              </div>
-            )}
-            <div style={{marginTop:6,display:'flex',alignItems:'center',gap:8}}>
-              <input type="checkbox" checked={form.avance_fase||false} onChange={e=>set('avance_fase',e.target.checked)} id="avance_fase_check2"/>
-              <label htmlFor="avance_fase_check2" style={{fontSize:11,fontWeight:700,cursor:'pointer',color:form.avance_fase?GN2:G4c}}>
-                {form.avance_fase?'✅ Avance de fase confirmado':'⬜ Sin avance de fase'}
-              </label>
-            </div>
-          </div>
-
-          {/* Respuesta + notas + próxima sesión */}
-          <div style={{marginBottom:8}}>
-            <span style={s2.lbl}>Respuesta del paciente</span>
-            <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
-              {['Muy buena','Buena','Regular','Mala'].map(resp=>(
-                <span key={resp} onClick={()=>set('respuesta',resp)} style={{cursor:'pointer',padding:'3px 8px',borderRadius:99,fontSize:10,fontWeight:700,border:`1px solid ${form.respuesta===resp?TL2:G2c}`,background:form.respuesta===resp?TL2:WH2,color:form.respuesta===resp?WH2:G4c}}>{resp}</span>
-              ))}
-            </div>
-          </div>
-          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginBottom:8}}>
-            <div><span style={s2.lbl}>Próxima sesión / Progresión</span><input value={form.proxima_sesion} onChange={e=>set('proxima_sesion',e.target.value)} placeholder="Ej: progresar a excéntrico..." style={s2.inp}/></div>
-            <div><span style={s2.lbl}>Notas clínicas libres</span><input value={form.notas} onChange={e=>set('notas',e.target.value)} placeholder="Observaciones..." style={s2.inp}/></div>
-          </div>
-
-          <button onClick={()=>{
-            // Serialize lists to strings for storage
-            const toSave={...form,
-              // Resumen legible con la dosis, para informes y para la IA:
-              // "Excéntrico de muñeca 3×8-15" dice mucho más que el nombre solo.
-              ejercicios_realizados: form.ejercicios_lista.filter(e=>e.activo).map(e=>{
-                const d=e.series&&(e.reps||e.tiempo)?` ${e.series}×${e.reps||e.tiempo}`:(e.tiempo?` ${e.tiempo}`:'');
-                return e.nombre+d;
-              }).join(' · '),
-              criterios_avance: form.criterios_lista.map(cr=>`${cr.cumplido?'✓':'○'} ${cr.texto}`).join(' | '),
-              ejercicios_lista: JSON.stringify(form.ejercicios_lista),
-              criterios_lista: JSON.stringify(form.criterios_lista),
-            };
-            saveSesion(toSave).catch(e=>alert('Error al guardar: '+e.message));
-            setShowForm(false);setF(null);
-          }} style={{...s2.btnTl,width:'100%',padding:'9px'}}>💾 Guardar registro de sesión</button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
-        <div>
-          <div style={{fontSize:13,fontWeight:700}}>{paciente.nombre} {paciente.apellido}</div>
-          <div style={{fontSize:11,color:G3c}}>
-            {faseLabels[faseActual]} · {regionActual}
-            {protocoloEjercicios.length>0&&<span style={{marginLeft:8,color:TL2}}>· {protocoloEjercicios.length} ejercicios en protocolo</span>}
-          </div>
-        </div>
-        <div style={{display:'flex',gap:6}}>
-          {(()=>{
-            let pend=[];try{pend=JSON.parse(localStorage.getItem('protocolos_pendientes')||'[]');}catch{}
-            if(pend.length===0)return null;
-            return <button onClick={()=>{
-              const p=pend[0];
-              const base=newForm();
-              base.ejercicios_lista=[
-                ...base.ejercicios_lista,
-                ...p.ejercicios.map((e,i)=>({id:'prot_imp_'+i,nombre:e.nombre+(e.param?` — ${e.param}`:''),activo:true,editado:true}))
-              ];
-              if(p.notas)base.notas=p.notas;
-              setF(base);setShowForm(true);
-              // limpiar el protocolo consumido
-              try{const rest=pend.slice(1);localStorage.setItem('protocolos_pendientes',JSON.stringify(rest));}catch{}
-            }} style={{...s2.btnG,background:'#DCFCE7',color:'#16A34A',borderColor:'#86EFAC',fontWeight:700}}>📥 Cargar protocolo ({pend.length})</button>;
-          })()}
-          <button onClick={()=>{setF(newForm());setShowForm(true);}} style={s2.btnTl}>+ Nueva sesión</button>
-        </div>
-      </div>
-      {/* Banner protocolo activo */}
-      {/* ── PRESCRIPCIÓN DEL PLAN PARA HOY ───────────────────────────────
-          Ata el plan clínico a la sesión: el plan dice en qué semana y fase
-          está cada región y qué ejercicios corresponden; la sesión lo toma
-          de ahí en vez de que haya que recordarlo. */}
-      {planActivo&&(()=>{
-        const pres=prescripcionDeHoy(planActivo,form?.fecha||new Date().toISOString().slice(0,10));
-        if(!pres)return null;
-        if(pres.fueraDePlan)return(
-          <div style={{background:'#FFFBEB',border:`1px solid ${AM}`,borderRadius:8,padding:'9px 11px',marginBottom:10,fontSize:11,color:'#92400E'}}>
-            ⚠ <strong>Fuera del plan:</strong> {pres.motivo}
-          </div>
-        );
-        return(
-          <div style={{background:'#EFF6FF',border:`1px solid #93C5FD`,borderRadius:8,padding:'10px 12px',marginBottom:10}}>
-            <div style={{fontSize:11,fontWeight:800,color:NV2,marginBottom:6}}>
-              🗓️ {planActivo.nombre} · semana {pres.semana} de {pres.totalSemanas}
-            </div>
-            {pres.regiones.map(r=>(
-              <div key={r.region} style={{borderLeft:`3px solid ${r.color}`,paddingLeft:9,marginBottom:8}}>
-                <div style={{fontSize:11,fontWeight:800}}>
-                  {r.region} — <span style={{color:r.color}}>{r.label}</span>
-                  <span style={{color:G3c,fontWeight:400}}> (sem {r.semanaDeFase} de {r.totalFase} de esta fase)</span>
-                </div>
-                <div style={{fontSize:10,color:G4c,marginTop:2}}>
-                  {r.dosis.series} × {r.dosis.reps} · {r.dosis.carga} · descanso {r.dosis.descanso}
-                </div>
-                {r.ejercicios.length>0&&(
-                  <div style={{marginTop:5}}>
-                    <button onClick={()=>{
-                        const nuevos=r.ejercicios.map((e,i)=>({id:'plan_'+r.region+'_'+i,nombre:e.nombre,activo:true,editado:false}));
-                        // Este panel vive en la lista, no en el formulario: si
-                        // no hay sesión abierta, se crea una en el acto.
-                        setF(prev=>{
-                          const p=prev||newForm();
-                          const yaEstan=p.ejercicios_lista||[];
-                          return {...p,
-                            region:p.region||r.region,
-                            fase:p.fase||r.fase,
-                            plan_clinico_id:planActivo.id,
-                            semana_plan:pres.semana,
-                            ejercicios_lista:[...yaEstan,...nuevos.filter(n=>!yaEstan.some(x=>x.nombre===n.nombre))],
-                            criterios_lista:(p.criterios_lista&&p.criterios_lista.length)?p.criterios_lista:r.criterios.map((c,i)=>({id:'cr_'+i,texto:c,cumplido:false})),
-                          };
-                        });
-                        setShowForm(true);
-                      }}
-                      style={{...s2.btnTl,fontSize:10,padding:'4px 10px'}}>
-                      + Cargar los {r.ejercicios.length} ejercicios de esta fase
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-            <div style={{fontSize:9,color:G3c,marginTop:4,fontStyle:'italic'}}>
-              La sesión queda ligada al plan y a la semana, así el progreso se puede leer contra lo planificado.
-            </div>
-          </div>
-        );
-      })()}
-      {protocoloInfo.aviso&&(
-        <div style={{background:'#FFFBEB',border:'1px solid #FCD34D',borderRadius:7,padding:'8px 12px',marginBottom:10}}>
-          <div style={{fontSize:10,fontWeight:700,color:'#92400E',marginBottom:3}}>⚠️ Falta fijar la estrategia clínica</div>
-          <div style={{fontSize:10,color:'#92400E',lineHeight:1.4}}>{protocoloInfo.aviso}</div>
-        </div>
-      )}
-      {protocoloEjercicios.length>0&&(
-        <div style={{background:'#F0FDF4',border:'1px solid #86EFAC',borderRadius:7,padding:'8px 12px',marginBottom:10}}>
-          <div style={{fontSize:10,fontWeight:700,color:GN2,marginBottom:4}}>🏥 Protocolo activo: {regionActual} — {faseLabels[faseActual]}</div>
-          <div style={{display:'flex',flexWrap:'wrap',gap:4}}>
-            {protocoloEjercicios.slice(0,5).map((ej,i)=>(
-              <span key={i} style={{fontSize:9,background:WH2,border:`1px solid #86EFAC`,borderRadius:5,padding:'2px 6px',color:G4c}}>{ej.nombre}</span>
-            ))}
-            {protocoloEjercicios.length>5&&<span style={{fontSize:9,color:G3c}}>+{protocoloEjercicios.length-5} más</span>}
-          </div>
-        </div>
-      )}
-      {sesiones.length===0&&<div style={{...s2.card,textAlign:'center',padding:20,borderStyle:'dashed',color:G3c}}>Sin sesiones registradas. Iniciá con "+ Nueva sesión".</div>}
-      {(()=>{
-        const regs=[...new Set(sesiones.map(x=>x.region).filter(Boolean))];
-        if(regs.length<2)return null;
-        return(
-          <div style={{display:'flex',gap:6,alignItems:'center',marginBottom:8,flexWrap:'wrap'}}>
-            <span style={{fontSize:10,color:G3c,fontWeight:700}}>Filtrar por región:</span>
-            <button onClick={()=>setFiltroReg('')} style={{...s2.btnG,fontSize:10,padding:'3px 9px',...(filtroReg?{}:{background:NV2,color:WH2,borderColor:NV2})}}>Todas</button>
-            {regs.map(r=><button key={r} onClick={()=>setFiltroReg(r)} style={{...s2.btnG,fontSize:10,padding:'3px 9px',...(filtroReg===r?{background:NV2,color:WH2,borderColor:NV2}:{})}}>{r}</button>)}
-          </div>
-        );
-      })()}
-      {sesiones.filter(x=>!filtroReg||x.region===filtroReg).map(ses=>{
-        let ejercsData, critsData;
-        try{ ejercsData=JSON.parse(ses.ejercicios_lista||'[]'); }catch{ ejercsData=[]; }
-        try{ critsData=JSON.parse(ses.criterios_lista||'[]'); }catch{ critsData=[]; }
-        const cumplidos2=critsData.filter(c=>c.cumplido).length;
-        const evaMejoro=ses.eva_fin<ses.eva_inicio;
-        return(
-          <div key={ses.id} style={{...s2.card,borderLeft:`4px solid ${evaMejoro?GN2:ses.eva_fin===ses.eva_inicio?AM2:RJ2}`,marginBottom:6}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start'}}>
-              <div style={{flex:1}}>
-                <div style={{fontSize:12,fontWeight:700}}>Sesión #{ses.numero_sesion} · {ses.fecha}</div>
-                <div style={{display:'flex',gap:10,flexWrap:'wrap',fontSize:10,marginTop:3}}>
-                  <span style={{fontWeight:700,color:faseColors[ses.fase]||G4c}}>{faseLabels[ses.fase]||ses.fase}</span>
-                  {ses.region&&<span style={{background:'#EFF6FF',color:NV2,border:`1px solid #93C5FD`,borderRadius:99,padding:'0 7px',fontWeight:700}}>🩺 {ses.region}</span>}
-                  {ses.eva_inicio!==undefined&&<span>EVA: <strong style={{color:evaColor(ses.eva_inicio)}}>{ses.eva_inicio}</strong>→<strong style={{color:evaColor(ses.eva_fin)}}>{ses.eva_fin}</strong></span>}
-                  {ses.respuesta&&<span style={{color:TL2}}>{ses.respuesta}</span>}
-                  {ses.avance_fase&&<span style={{color:GN2,fontWeight:700}}>✅ Avance de fase</span>}
-                </div>
-                {ses.objetivo_sesion&&<div style={{fontSize:10,color:G4c,marginTop:2}}>🎯 {ses.objetivo_sesion}</div>}
-                {critsData.length>0&&(
-                  <div style={{fontSize:10,color:G4c,marginTop:2}}>
-                    📋 Criterios: <strong style={{color:cumplidos2===critsData.length?GN2:AM2}}>{cumplidos2}/{critsData.length} cumplidos</strong>
-                    {critsData.filter(c=>c.cumplido).slice(0,2).map((cr,i)=><span key={i} style={{marginLeft:4,color:GN2}}>· ✓ {cr.texto.slice(0,25)}</span>)}
-                  </div>
-                )}
-                {ejercsData.filter(e=>e.activo).length>0&&<div style={{fontSize:9,color:G3c,marginTop:2}}>Ejercicios: {ejercsData.filter(e=>e.activo).map(e=>e.nombre).join(' · ')}</div>}
-                {ses.proxima_sesion&&<div style={{fontSize:10,color:TL2,marginTop:2}}>→ {ses.proxima_sesion}</div>}
-                {ses.notas&&<div style={{fontSize:9,color:G3c,fontStyle:'italic',marginTop:2}}>{ses.notas}</div>}
-              </div>
-              <button onClick={()=>{
-                let ejercsData2,critsData2;
-                try{ejercsData2=JSON.parse(ses.ejercicios_lista||'[]');}catch{ejercsData2=[];}
-                try{critsData2=JSON.parse(ses.criterios_lista||'[]');}catch{critsData2=[];}
-                setF({...ses,ejercicios_lista:ejercsData2,criterios_lista:critsData2});
-                setShowForm(true);
-              }} style={{...s2.btnG,fontSize:9,padding:'2px 7px',color:TL2,borderColor:TL2,flexShrink:0,marginRight:4}}>✎ Editar</button>
-              <button onClick={()=>deleteSesion(ses.id).catch(console.error)} style={{...s2.btnG,fontSize:9,padding:'2px 6px',color:RJ2,borderColor:RJ2,flexShrink:0}}>✕</button>
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// MAP_NEGOCIO_A_REHAB estaba acá y era el corazón del problema que Manu
-// reportó: traducía la fase COMERCIAL (restaura/activa/potencia/rinde) a una
-// fase clínica, como si una categoría de precio dijera algo del tejido. Por
-// eso los 6 bloques de región de los 3 planes cargados arrancaban todos en
-// protección: entraba `restaura` y salía `proteccion`, para todos.
+// ── LA PANTALLA VIEJA DE REGISTRO DE SESIONES, BORRADA (10/12/2026) ────────
+// Acá vivía `SesionClienteComp`: 610 líneas que registraban una sesión suelta,
+// con su propio selector de paciente, su propia autocarga de ejercicios por
+// región y fase, y su propia lista de criterios tildables a mano. No sabía de
+// qué plan era la sesión ni qué sesión del plan tocaba: cada registro era un
+// hecho aislado.
 //
-// Lo reemplaza `resolverRegion()`, que deriva la estrategia del TEJIDO de esa
-// región y de hace cuánto empezó, y que devuelve null —con el motivo— cuando
-// no alcanza para decidir, en vez de inventar una fase.
-
-// Editor de la plantilla clínica de criterios de avance por fase — misma
-// tabla que edita la app de gym (criterios_avance_template), para que no
-// haya dos fuentes de verdad distintas. Componente propio porque usa
+// Con el recorrido lineal había DOS formas de registrar una sesión, y
+// escribían distinto en la misma columna: ésta guardaba los ejercicios hechos
+// como prosa ("Isométrico cuádriceps · Elevación pierna extendida"), que nadie
+// leía; la nueva los guarda comparables contra lo prescrito. Manu pidió
+// borrarla.
+//
+// LO QUE HUBO QUE RESCATAR ANTES DE BORRARLA
+// Era el único lugar donde se cargaban los síntomas neurales —irradiación,
+// parestesias, pérdida de fuerza—, y `fisioCriterios` los compara entre
+// sesiones para resolver el eje neural: el criterio 2 del documento de Manu,
+// el que él marca como "especialmente importante". Borrarla sin traerlos
+// habría dejado ese criterio imposible de cumplir, en silencio y para
+// siempre. Están en la pantalla de la sesión del tratamiento, y hay un arnés
+// que falla si desaparecen.
+//
+// Lo que NO se rescató, a propósito: la autocarga de ejercicios por región y
+// fase (ahora los ejercicios salen del plan, que es quien sabe qué toca en esa
+// sesión) y la lista de criterios tildables a mano (ahora los criterios son
+// los del plan, con su umbral medido).
 // useState (tiene que invocarse como <Comp/>, no como función).
 function CriteriosClinicosEditor({fase,template,saveFase,fs,label}){
   const [items,setItems]=useState(()=>[...(template[fase]||[])]);
@@ -871,7 +287,6 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   const [editingPac,setEditingPac]=useState(null);
   const [showPacForm,setShowPacForm]=useState(false);
   const [viewingEval,setViewingEval]=useState(null);
-  const [sesionPacId,setSesionPacId]=useState('');
   // EL RECORRIDO LINEAL (10/12/2026)
   // Manu: "Entras a clientes, seleccionas el cliente. Ahí ves todo su
   // historial (…) entras en su último ingreso, y a partir de ahí podés ver su
@@ -910,7 +325,6 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   // banderas. Sin esto la IA recibiría tres campos, que es exactamente lo que
   // hacía que no generara planes en función de la lesión cargada.
   const evalDePlan = currentPac?.evaluaciones?.slice(-1)[0] || null;
-  const { planes: planesSesion } = usePlanesClinicos(sesionPacId||null);
 
   // ── MULTI-REGIÓN en la ficha del paciente ────────────────────────────────
   // Estas derivaciones ya existían dentro de SesionClienteComp, que es OTRO
@@ -1054,7 +468,9 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
             {icon:'📋',label:'Protocolos',sub:'Fases y criterios',action:()=>setView('protocolos'),color:'#0284C7'},
             {icon:'🏥',label:'Altas Clínicas',sub:'Validar criterios',action:()=>setView('altas'),color:GN},
             {icon:'🔄',label:'Re-evaluaciones',sub:`${sinEval} pendientes`,action:()=>setView('reevals'),color:AM},
-            {icon:'📝',label:'Registro de Sesiones',sub:'EVA y criterios de avance',action:()=>setView('sesiones'),color:'#0F766E'},
+            // La sesión ya no se registra sola: se entra por el paciente, se abre su
+            // tratamiento y se da la sesión que toca. Ese es el recorrido lineal.
+            {icon:'📝',label:'Dar una sesión',sub:'Entrá por el paciente y su tratamiento',action:()=>setView('pacientes'),color:'#0F766E'},
           ].map((c,i)=>(
             <div key={i} onClick={c.action} style={{...fs.card,cursor:'pointer',borderTop:`3px solid ${c.color}`,padding:'14px',textAlign:'center',marginBottom:0}}>
               <div style={{fontSize:26,marginBottom:6}}>{c.icon}</div>
@@ -2840,29 +2256,6 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
 
   // ── RENDER PRINCIPAL ──────────────────────────────────────────────────
 
-  // ── REGISTRO DE SESIONES CLÍNICAS ────────────────────────────────────────
-  const RegistroSesiones=()=>{
-    // This component has no own hooks — rendered as function call
-    const pacSel=pacientes.find(p=>p.id===sesionPacId);
-    return(
-      <div style={{padding:'12px 14px'}}>
-        <div style={{background:NV,borderRadius:10,padding:'14px 16px',marginBottom:12,borderLeft:'3px solid #1BAA86'}}>
-          <div style={{fontSize:14,fontWeight:800,color:WH}}>📝 Registro de Sesiones Clínicas</div>
-          <div style={{fontSize:11,color:'#93C5FD'}}>EVA de entrada y salida · Criterios de avance · Historial por paciente</div>
-        </div>
-        <div style={{...fs.card,marginBottom:12}}>
-          <span style={fs.lbl}>Seleccionar paciente</span>
-          <select value={sesionPacId} onChange={e=>setSesionPacId(e.target.value)} style={{...fs.sel,width:'100%'}}>
-            <option value=''>— Seleccionar paciente —</option>
-            {pacientes.map(p=><option key={p.id} value={p.id}>{p.nombre} {p.apellido} {p.region?`· ${p.region}`:''}</option>)}
-          </select>
-        </div>
-        {pacSel&&<SesionClienteComp paciente={pacSel} reglas={reglas} planesClinicos={planesSesion}/>}
-        {!sesionPacId&&<div style={{...fs.card,textAlign:'center',padding:28,borderStyle:'dashed',color:GM}}>Seleccioná un paciente para ver y registrar sesiones.</div>}
-      </div>
-    );
-  };
-
   const VIEWS={
     'plan-clinico':<PlanClinico paciente={currentPac} regionesList={REGIONES_LIST}
       ultimaEval={evalDePlan} reglas={reglas}
@@ -2893,7 +2286,7 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
       saveSesion={saveSesionClinica}
       onVolver={()=>{setSesionN(null);setView('tratamiento');}} />,
     dashboard:Dashboard(),pacientes:PacientesView(),'ver-paciente':VerPaciente(),'nueva-eval':NuevaEval(),'ver-eval':VerEval(),
-    kpis:KPIs(),protocolos:Protocolos(),altas:AltasCli(),sesiones:RegistroSesiones(),
+    kpis:KPIs(),protocolos:Protocolos(),altas:AltasCli(),
     reevals:<div style={{padding:'14px'}}><div style={{fontSize:14,fontWeight:700,marginBottom:12}}>Re-evaluaciones</div>{pacientes.filter(p=>p.evaluaciones.length>0).map(p=>{const l=p.evaluaciones[p.evaluaciones.length-1];return(<div key={p.id} style={{...fs.card,borderLeft:`4px solid ${AM}`,marginBottom:8}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><div><div style={{fontSize:12,fontWeight:700}}>{p.nombre} {p.apellido}</div><div style={{fontSize:10,color:GM}}>Última eval.: {l?.fecha} · {FASES_BASE[l?.fase]?.badge}</div>{l?.objetivo&&<div style={{fontSize:10,color:TL}}>🎯 "{l.objetivo}"</div>}</div><button onClick={()=>{setCurrentPac(p);setCurrentEval({...emptyEval(),tipo:'reeval',region:p.region,objetivo:l?.objetivo||''});setEvalStep(0);setView('nueva-eval');}} style={{...fs.btnTL,fontSize:10,padding:'4px 10px'}}>Re-evaluar</button></div></div>);})}
     {pacientes.filter(p=>p.evaluaciones.length>0).length===0&&<div style={{...fs.card,textAlign:'center',padding:24,color:GM}}>Sin pacientes para re-evaluar.</div>}</div>,
   };

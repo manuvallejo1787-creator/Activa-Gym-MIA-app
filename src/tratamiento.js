@@ -151,6 +151,7 @@ export function agendaDelPlan(plan, sesionesHechas = [], { hoy = iso(new Date())
       evaInicio: hecha?.eva_inicio ?? null,
       evaFin: hecha?.eva_fin ?? null,
       notas: hecha?.notas || '',
+      neural: hecha?.neural || null,
       hechos: leerLista(hecha?.ejercicios_realizados),
     };
   });
@@ -244,6 +245,10 @@ export function leerLista(v) {
 export function filaDeSesion({
   plan, sesion, pacienteId, fecha, evaInicio = null, evaFin = null,
   realizados = [], notas = '', mediciones = {}, sesionId = null,
+  // Irradiación, parestesias y pérdida de fuerza. `fisioCriterios` los compara
+  // contra la sesión anterior para resolver el eje neural; es jsonb de verdad
+  // en la tabla, así que va como objeto y no como texto.
+  neural = null,
 } = {}) {
   if (!plan?.id || !sesion) return { fila: null, problemas: ['Falta el plan o la sesión.'] };
   const problemas = [];
@@ -280,6 +285,7 @@ export function filaDeSesion({
       // La sesión queda numerada también en la cuenta vieja, que es la que
       // mira la línea de tiempo del paciente y el informe de alta.
       numero_sesion: sesion.n,
+      neural: neural || null,
     },
     problemas: [],
     // Para que la pantalla pueda decirlo sin recalcular.
