@@ -1005,23 +1005,63 @@ export function AIRazonadorEvaluacion({ evaluacion, paciente, resumenDeterminist
   const [validacion, setValidacion] = useState(null);
   const [aplicando, setAplicando] = useState(false);
   const [aviso, setAviso] = useState(null);
+  const [progreso, setProgreso] = useState(null);
 
   const porRegion = resolverTodasLasRegiones(evaluacion || {});
   const regs = porRegion.map(r => r.region);
   const listo = listaParaRazonar(evaluacion || {});
 
+  // POR QUÉ ESTO SE PARTE POR REGIÓN (10/12/2026)
+  // Manu: "La respuesta se cortó por el límite de tokens (8000)". Subí el
+  // techo a 24000, pero eso solo corre el problema de lugar: el razonador
+  // devuelve análisis Y propuesta con los criterios de CADA fase de CADA
+  // región, así que el pedido crece con la cantidad de regiones. Con las
+  // cuatro de Natalia se vuelve a cortar por más techo que le ponga.
+  //
+  // Con una o dos regiones va en una sola llamada, que razona mejor porque ve
+  // el cuadro completo. De tres en adelante se parte: el análisis global sale
+  // de la primera llamada y cada región aporta su propuesta. Es lo mismo que
+  // ya hace el constructor desde el 04/12, por el mismo motivo.
   const analizar = async () => {
     setLoading(true); setError(null); setAnalisis(null); setValidacion(null); setAviso(null);
+    setProgreso(null);
+    const pedir = (soloEstas) => callClaude(promptAnalisisClinico({
+      resumenDeterminista, regiones: soloEstas.map(r => r.region),
+      testsEsp: evaluacion?.testsEsp || {},
+      porRegion: soloEstas, historial, ctxReglasTexto: ctxReglas(reglas, 'rehab'),
+    }), 24000, 'razonamiento_clinico', 240);
+
     try {
-      const data = await callClaude(promptAnalisisClinico({
-        resumenDeterminista, regiones: regs,
-        testsEsp: evaluacion?.testsEsp || {},
-        porRegion, historial, ctxReglasTexto: ctxReglas(reglas, 'rehab'),
-      }), 8000, 'razonamiento_clinico', 180);
+      let data;
+      if (porRegion.length <= 2) {
+        data = await pedir(porRegion);
+      } else {
+        const partes = [];
+        for (let i = 0; i < porRegion.length; i++) {
+          setProgreso(`Región ${i + 1} de ${porRegion.length}: ${porRegion[i].label}`);
+          partes.push(await pedir([porRegion[i]]));
+        }
+        // El análisis global se toma de la primera —es la región principal— y
+        // las propuestas se juntan. Las hipótesis y las banderas se suman:
+        // perder las de una región sería perder justamente lo que se buscaba
+        // al evaluarla.
+        data = {
+          ...partes[0],
+          hipotesis: partes.flatMap(p => p.hipotesis || []),
+          no_dejar_pasar: partes.flatMap(p => p.no_dejar_pasar || []),
+          faltantes_evaluacion: partes.flatMap(p => p.faltantes_evaluacion || []),
+          propuesta_plan: {
+            ...(partes[0].propuesta_plan || {}),
+            regiones: partes.flatMap(p => p.propuesta_plan?.regiones || []),
+            duracion_total_semanas: Math.max(
+              ...partes.map(p => Number(p.propuesta_plan?.duracion_total_semanas) || 0), 0) || null,
+          },
+        };
+      }
       const v = validarPropuesta(data, porRegion);
       setAnalisis(data); setValidacion(v);
     } catch (e) { setError(e.message); }
-    finally { setLoading(false); }
+    finally { setLoading(false); setProgreso(null); }
   };
 
   const aplicar = async () => {
@@ -1067,8 +1107,12 @@ export function AIRazonadorEvaluacion({ evaluacion, paciente, resumenDeterminist
         style={{ background:'#7C3AED', color:'#fff', border:'none', borderRadius:8,
                  padding:'9px 14px', fontSize:11, fontWeight:700,
                  opacity:(loading||!listo.lista)?0.5:1, cursor:(loading||!listo.lista)?'not-allowed':'pointer' }}>
-        {loading ? 'Razonando…' : '🧠 Analizar y proponer plan'}
+        {loading ? (progreso || 'Razonando…') : '🧠 Analizar y proponer plan'}
       </button>
+      {loading && porRegion.length > 2 && (
+        <div style={{fontSize:9.5,color:'#6B7280',marginTop:5,lineHeight:1.45}}>
+          Son {porRegion.length} regiones: se analiza una por vez para que la respuesta no se corte.
+        </div>)}
 
       {error && <div style={{...C.caja, background:'#FEF2F2', borderColor:'#FCA5A5', marginTop:9}}>
         <div style={{fontSize:10.5,color:'#991B1B',lineHeight:1.5}}>{error}</div></div>}

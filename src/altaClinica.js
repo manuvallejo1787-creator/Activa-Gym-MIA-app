@@ -46,6 +46,7 @@
 //      segundo mecanismo paralelo sería una segunda cosa que puede fallar.
 import { regionDeZona } from './rehabPuente.js';
 import { evaluarCriterio } from './fisioCriterios.js';
+import { etiquetaRegion } from './fisioMedidas.js';
 import { etiqueta } from './fases.js';
 
 const DIA = 864e5;
@@ -189,7 +190,7 @@ export function objetivosParaActiva(resumenes = []) {
   (resumenes || []).forEach(r => {
     (r.criteriosEvaluados || []).forEach(c => {
       const fila = {
-        region: r.region, regionLabel: etiqueta(r.region) || r.region,
+        region: r.region, regionLabel: etiquetaRegion(r.region),
         que: c.que, eje: c.eje, metrica: c.metrica,
         valorHoy: c.valor, objetivo: c.esperado, detalle: c.detalle,
       };
@@ -451,7 +452,7 @@ export function vueltaDelPuente({ incidencias = [], resumenes = [] } = {}) {
       incidenciaId: inc.id,
       cliente: inc.cliente_nombre || '',
       region,
-      regionLabel: etiqueta(region) || region,
+      regionLabel: etiquetaRegion(region),
       // EL CONTEXTO QUE VUELVE. Sin esto, la clínica reevalúa de cero.
       contexto: {
         ejercicio: inc.ejercicio_nombre || inc.ejercicio_id || '',
@@ -475,11 +476,11 @@ export function vueltaDelPuente({ incidencias = [], resumenes = [] } = {}) {
       accionMeta: ACCION_VUELTA[accion],
       // La frase que lee el fisio, armada acá para que la pantalla no la escriba.
       resumen: delPlan
-        ? `${inc.cliente_nombre || 'El cliente'} reportó ${eva != null ? `EVA ${eva}/10` : 'molestia'} en ${etiqueta(region) || region}` +
+        ? `${inc.cliente_nombre || 'El cliente'} reportó ${eva != null ? `EVA ${eva}/10` : 'molestia'} en ${etiquetaRegion(region)}` +
           `${inc.ejercicio_nombre ? ` haciendo ${inc.ejercicio_nombre}` : ''}. ` +
           `Tiene plan clínico abierto en esa región, en ${delPlan.faseLabel || delPlan.fase}` +
           `${delPlan.semanaActual ? `, semana ${delPlan.semanaActual}` : ''}.`
-        : `${inc.cliente_nombre || 'El cliente'} reportó ${eva != null ? `EVA ${eva}/10` : 'molestia'} en ${etiqueta(region) || region}` +
+        : `${inc.cliente_nombre || 'El cliente'} reportó ${eva != null ? `EVA ${eva}/10` : 'molestia'} en ${etiquetaRegion(region)}` +
           `${inc.ejercicio_nombre ? ` haciendo ${inc.ejercicio_nombre}` : ''}. Sin plan clínico en esa región.`,
     };
   }).sort((a, b) => (b.accionMeta?.urgencia || 0) - (a.accionMeta?.urgencia || 0));

@@ -67,8 +67,35 @@ export default async function handler(req, res) {
     // prompt ya no le pide a la IA el procedimiento de cada ejercicio —eso lo
     // escribe la app sola— pero el piso queda holgado igual: que una sesión
     // larga no se corte no puede depender de que nadie toque el prompt.
-    const PISO = { "claude-opus-5": 8000, "claude-sonnet-5": 6000 };
-    const tokens = Math.max(max_tokens || 2000, PISO[model] || 2000);
+    //
+    // ── 10/12/2026: EL PISO POR MODELO NO ALCANZA, TIENE QUE SER POR TAREA ──
+    // Manu, con el razonador nuevo: "La respuesta se cortó por el límite de
+    // tokens (8000 con claude-opus-5)", en una paciente de UNA SOLA región.
+    //
+    // Volví a cometer el mismo error del 04/12 con otra cara: aquella vez
+    // cambié el MODELO sin revisar el presupuesto; esta vez agrandé el PEDIDO
+    // —el razonador ahora devuelve análisis Y propuesta de plan, con los
+    // criterios de cada fase adentro— y dejé el mismo techo. Y el
+    // razonamiento adaptativo se come ese mismo presupuesto antes de empezar
+    // a escribir el JSON, así que 8000 se agotan sin llegar a la propuesta.
+    //
+    // Un piso por MODELO no puede distinguir entre pedirle una sesión y
+    // pedirle un plan entero. Por eso el techo pasa a ser por TAREA, que es
+    // lo que de verdad determina cuánto hay que escribir.
+    const PISO_TAREA = {
+      // Análisis + propuesta de plan: por región, fases, objetivos y de 2 a 5
+      // criterios por fase, cada uno con su umbral y su porqué.
+      razonamiento_clinico: 24000,
+      // Desarrolla la propuesta en etapas, ejercicios y dosis completas.
+      plan_rehab: 16000,
+      analisis_evaluacion: 12000,
+    };
+    const PISO_MODELO = { "claude-opus-5": 8000, "claude-sonnet-5": 6000 };
+    const tokens = Math.max(
+      max_tokens || 2000,
+      PISO_TAREA[tarea] || 0,
+      PISO_MODELO[model] || 2000,
+    );
 
     const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",

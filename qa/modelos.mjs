@@ -140,12 +140,22 @@ console.log('\n1b. EL PRESUPUESTO DE SALIDA — cambiar de modelo cambia cuánto
   // con los 3200 tokens que pedía el análisis de evaluación, el JSON volvía
   // cortado a la mitad de una frase. Medido en producción: 6914 caracteres y
   // "Unterminated string in JSON". Manu lo vivía como "la IA no corre".
-  ok(/const PISO = \{/.test(api), 'hay un piso de tokens de salida por modelo');
+  // 10/12: el piso por MODELO no alcanzaba. Manu: "La respuesta se cortó por
+  // el límite de tokens (8000 con claude-opus-5)" — en una paciente de UNA
+  // región. Un piso por modelo no distingue entre pedirle una sesión y
+  // pedirle un plan entero, así que ahora el techo es POR TAREA.
+  ok(/const PISO_MODELO = \{/.test(api), 'hay un piso de tokens de salida por modelo');
   ok(/"claude-opus-5": 8000/.test(api), 'Opus tiene 8000 de piso: escribe más largo y razona antes');
   ok(/"claude-sonnet-5": 6000/.test(api),
     'y Sonnet 6000: con 4000 el generador de sesiones volvía truncado (medido en producción el 04/12)');
-  ok(/Math\.max\(max_tokens \|\| 2000, PISO\[model\]/.test(api),
-    'EL CONTROL DE FONDO: es un PISO, no un reemplazo. Si la pantalla pide más, se respeta; si pide menos, se sube');
+  ok(/const PISO_TAREA = \{/.test(api), 'y un techo POR TAREA encima, que es lo que de verdad decide cuánto hay que escribir');
+  ok(/razonamiento_clinico: 24000/.test(api),
+    'el razonador tiene 24000: devuelve análisis Y propuesta de plan, con los criterios de cada fase adentro');
+  ok(/plan_rehab: 16000/.test(api), 'y el constructor 16000: etapas, ejercicios y dosis completas');
+  ok(/Math\.max\(\s*max_tokens \|\| 2000,\s*PISO_TAREA\[tarea\] \|\| 0,\s*PISO_MODELO\[model\] \|\| 2000,?\s*\)/.test(api),
+    'EL CONTROL DE FONDO: sigue siendo un PISO, no un reemplazo. Si la pantalla pide más, se respeta; si pide menos, se sube');
+  ok(Object.keys(JSON.parse('{}')) !== null && /razonamiento_clinico/.test(api) && api.indexOf('PISO_TAREA') < api.indexOf('PISO_MODELO'),
+    'y la tarea manda sobre el modelo: un pedido grande no queda limitado por el piso genérico');
   ok(/max_tokens: tokens,/.test(api) && !/max_tokens: max_tokens \|\| 2000/.test(api),
     'y lo que se manda a Anthropic es el valor ya elevado');
   ok(/el SERVIDOR y no la pantalla/.test(api),

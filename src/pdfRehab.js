@@ -279,8 +279,7 @@ ${footerHTML({ pieTexto: `Hipótesis de trabajo fisioterapéutica, no diagnósti
 // la prensión nunca se midió, el alta no puede decir que se recuperó. Decirlo
 // es lo que permite que el gimnasio lo agende en vez de darlo por bueno.
 
-import { REGIONES_LIST } from './fisioMedidas.js';
-const etiquetaRegion = (k) => REGIONES_LIST.find(r => r.k === k)?.label || k || '';
+import { etiquetaRegion } from './fisioMedidas.js';
 
 const ESTADO_ALTA = {
   cumplido:    { label: 'Logrado',      color: '#15803D', bg: '#F0FDF4' },

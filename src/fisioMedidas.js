@@ -34,6 +34,13 @@ export const REGIONES_LIST=[
   {k:'tobillo', label:'Tobillo',      emoji:'🟠',color:'#EA580C', desc:'Tibiotarsiana'},
 ];
 
+// La etiqueta de una región, en un solo lugar. La necesitaban ya tres
+// archivos (el informe de alta, el resumen al gimnasio y el recorrido) y cada
+// uno estaba por resolverla a su manera: así empiezan las cuatro copias.
+// Sin esto, en un papel que se le entrega al paciente salía "hombro".
+export const etiquetaRegion = (k) => REGIONES_LIST.find(r => r.k === k)?.label || k || '';
+
+
 // ─── Normas de ROM por región ──────────────────────────────────────────────
 // `normal` es el rango de referencia: el porcentaje que se calcula contra él
 // es lo que decide si una región está limitada, así que estos números son
