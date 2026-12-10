@@ -71,20 +71,49 @@ export const ESTRATEGIA_PARA_CLIENTE = {
 // qué zonas se evaluaron, qué se encontró en cada una en una línea, y cuánto
 // tiempo lleva eso según el tejido. Nada de hipótesis rankeadas, nada de
 // probabilidades, nada de banderas rojas.
-export function resumenParaCliente({ porRegion = [], objetivoPaciente = '', motivo = '' } = {}) {
+// `analisis` es opcional y es lo que llena de verdad esta sección: el
+// razonador escribe un párrafo por región EN SEGUNDA PERSONA, pensado para
+// que la persona lo lea sin nadie al lado. Sin eso, la propuesta salía con el
+// tejido a secas —o vacío— y se leía como que no encontramos nada.
+export function resumenParaCliente({ porRegion = [], objetivoPaciente = '', motivo = '', analisis = null } = {}) {
+  const porRegionIA = {};
+  (analisis?.propuesta_plan?.regiones || []).forEach(r => {
+    if (r?.region) porRegionIA[r.region] = r;
+  });
+
   return {
     motivo: (motivo || '').trim(),
     objetivo: (objetivoPaciente || '').trim(),
-    zonas: porRegion.filter(r => r && r.region).map(r => ({
-      zona: r.label || etiqueta(r.region) || r.region,
-      // El tejido se nombra tal como lo escribió el clínico: es su palabra, no
-      // una inferencia. Si no lo escribió, no se inventa nada.
-      encontramos: r.tejido || '',
-      desde: r.rangoLabel || '',
-      empezamos_por: r.estrategia ? ESTRATEGIA_PARA_CLIENTE[r.estrategia]?.titulo || ESTRATEGIA[r.estrategia].label : '',
-      que_hacemos: r.estrategia ? ESTRATEGIA_PARA_CLIENTE[r.estrategia]?.que_hacemos || '' : '',
-      que_vas_a_notar: r.estrategia ? ESTRATEGIA_PARA_CLIENTE[r.estrategia]?.que_vas_a_notar || '' : '',
-    })),
+    zonas: porRegion.filter(r => r && r.region).map(r => {
+      const ia = porRegionIA[r.region] || {};
+      const pp = ia.para_el_paciente || {};
+
+      // Las etapas, con el objetivo de cada una. El prompt ya pide que el
+      // objetivo esté escrito "como se la decís al paciente", así que se
+      // imprime tal cual: no hay nada que traducir.
+      const etapas = (ia.fases || [])
+        .filter(f => (f.objetivo || '').trim())
+        .map(f => ({
+          objetivo: f.objetivo.trim(),
+          semanas: Number(f.semanas_estimadas) || null,
+        }));
+
+      return {
+        zona: r.label || etiqueta(r.region) || r.region,
+        // Lo que escribió la IA para ella; si no hay, el tejido que escribió
+        // el clínico; si tampoco, vacío — nunca una invención.
+        encontramos: (pp.que_encontramos || '').trim() || r.tejido || '',
+        // "No sé / no lo puede precisar" es un estado INTERNO. Impreso en un
+        // papel que la persona se lleva a su casa se lee como "no sabemos
+        // nada", al lado del precio. Si no está, no se escribe nada.
+        desde: (r.rango && r.rango !== 'no_se') ? (r.rangoLabel || '') : '',
+        empezamos_por: r.estrategia ? ESTRATEGIA_PARA_CLIENTE[r.estrategia]?.titulo || ESTRATEGIA[r.estrategia].label : '',
+        que_hacemos: (pp.como_empezamos || '').trim()
+          || (r.estrategia ? ESTRATEGIA_PARA_CLIENTE[r.estrategia]?.que_hacemos || '' : ''),
+        que_vas_a_notar: r.estrategia ? ESTRATEGIA_PARA_CLIENTE[r.estrategia]?.que_vas_a_notar || '' : '',
+        etapas,
+      };
+    }),
   };
 }
 
@@ -201,6 +230,10 @@ export function propuestaComercialHTML({
       ${z.encontramos ? `<div class="lin"><b>Qué encontramos:</b> ${esc(z.encontramos)}</div>` : ''}
       ${z.empezamos_por ? `<div class="lin"><b>Empezamos por:</b> ${esc(z.empezamos_por)} — ${esc(z.que_hacemos)}</div>` : ''}
       ${z.que_vas_a_notar ? `<div class="lin"><b>Qué vas a notar:</b> ${esc(z.que_vas_a_notar)}</div>` : ''}
+      ${(z.etapas || []).length > 1 ? `<div class="lin" style="margin-top:5px"><b>El camino:</b></div>
+        <ol style="margin:3px 0 0 16px;padding:0">${z.etapas.map(e =>
+          `<li class="lin" style="margin-bottom:2px">${esc(e.objetivo)}${e.semanas ? ` <span style="color:#9CA3AF">· unas ${e.semanas} semanas</span>` : ''}</li>`
+        ).join('')}</ol>` : ''}
     </div>`).join('');
 
   const filas = [

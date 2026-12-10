@@ -144,5 +144,69 @@ console.log('\n6. El documento sale armado y sin agujeros');
     'un documento sin datos no imprime "undefined" ni "NaN" en la cara del cliente');
 }
 
+
+console.log('\n7. La sección "qué encontramos" se llena con el análisis (10/12/2026)');
+{
+  // Manu, viendo la propuesta de Mariela: "debería incluir un poco más de info
+  // obtenida del análisis sin usar términos clínicos".
+  // Salía con una sola línea: "Cadera · No sé / no lo puede precisar".
+  const ANALISIS = { propuesta_plan: { regiones: [{
+    region: 'cadera',
+    para_el_paciente: {
+      que_encontramos: 'El dolor aparece sobre todo cuando levantás la pierna para subir o al estar mucho rato sentada, y se calma caminando un poco. La zona está sensible por delante de la cadera.',
+      como_empezamos: 'Primero bajamos la molestia y te damos ejercicios que podés hacer sin que duela, para no perder fuerza mientras tanto.',
+    },
+    fases: [
+      { fase: 'proteccion', objetivo: 'Dormir y levantarte de la silla sin que duela', semanas_estimadas: 3 },
+      { fase: 'carga_progresiva', objetivo: 'Caminar y subir escaleras sin pensarlo', semanas_estimadas: 5 },
+    ],
+  }] } };
+
+  const r = resumenParaCliente({
+    porRegion: [{ region: 'cadera', label: 'Cadera', tejido: '', rango: 'no_se',
+                  rangoLabel: 'No sé / no lo puede precisar', estrategia: 'proteccion' }],
+    motivo: 'Dolor en region inguinal.', objetivoPaciente: 'Vida cotidiana sin dolor',
+    analisis: ANALISIS,
+  });
+
+  ok(/levantás la pierna/.test(r.zonas[0].encontramos),
+    'la sección se llena con lo que el razonador escribió PARA ELLA, en segunda persona');
+  ok(/sin que duela/.test(r.zonas[0].que_hacemos), 'y con cómo se empieza, en sus palabras');
+  ok(r.zonas[0].etapas.length === 2, 'con el camino por etapas, cada una con su objetivo');
+  ok(/Dormir y levantarte/.test(r.zonas[0].etapas[0].objetivo), 'escritos como se los decís: ' + r.zonas[0].etapas[0].objetivo);
+
+  // EL CONTROL QUE MÁS IMPORTA DE ESTE BLOQUE.
+  ok(r.zonas[0].desde === '',
+    'LO QUE NO PUEDE SALIR IMPRESO: "No sé / no lo puede precisar" es un estado interno; al lado del precio se lee como que no sabemos nada');
+
+  const conRango = resumenParaCliente({
+    porRegion: [{ region: 'cadera', label: 'Cadera', rango: 'mas_3_meses', rangoLabel: 'Más de 3 meses', estrategia: 'proteccion' }],
+  });
+  ok(conRango.zonas[0].desde === 'Más de 3 meses', 'pero un rango real sí se imprime');
+
+  // Sin análisis, sigue andando con lo que el clínico escribió.
+  const sinIA = resumenParaCliente({ porRegion: [{ region: 'cadera', label: 'Cadera', tejido: 'Pinzamiento femoroacetabular', estrategia: 'proteccion' }] });
+  ok(sinIA.zonas[0].encontramos === 'Pinzamiento femoroacetabular', 'sin análisis cae al tejido del clínico');
+  ok(sinIA.zonas[0].etapas.length === 0, 'y sin etapas inventadas');
+
+  // Y el control de vocabulario sigue mirando lo que la IA escribió.
+  const sucio = resumenParaCliente({
+    porRegion: [{ region: 'cadera', label: 'Cadera', estrategia: 'proteccion' }],
+    analisis: { propuesta_plan: { regiones: [{ region: 'cadera',
+      para_el_paciente: { que_encontramos: 'La hipótesis más probable es una radiculopatía L4.' } }] } },
+  });
+  ok(revisarPropuesta({ resumen: sucio, precio: calcularPrecio({ contado: 1 }), sesiones: 1 }).ok === false,
+    'y si la IA igual se cuela con vocabulario clínico, el documento NO se abre');
+
+  const h = texto(propuestaComercialHTML({
+    paciente: { nombre: 'Mariela', apellido: 'Rey Perez' }, resumen: r,
+    precio: calcularPrecio({ contado: 22800, cuotas: 12, valorCuota: 2200 }),
+    sesiones: 16, fechaInicio: '2026-12-15',
+  }));
+  ok(/levantás la pierna/.test(h), 'y todo eso llega al documento');
+  ok(/El camino/.test(h) && /Dormir y levantarte/.test(h), 'con el camino por etapas impreso');
+  ok(!/No sé/.test(h), 'y sin un solo "No sé" en la cara de la clienta');
+}
+
 console.log(fallos === 0 ? '\n✅ propuesta comercial: todo pasa\n' : `\n❌ propuesta comercial: ${fallos} fallo(s)\n`);
 process.exit(fallos === 0 ? 0 : 1);

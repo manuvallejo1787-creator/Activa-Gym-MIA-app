@@ -263,6 +263,10 @@ Respondé ÚNICAMENTE con este JSON:
     "regiones": [
       {
         "region": "clave de la región, igual a la de arriba",
+        "para_el_paciente": {
+          "que_encontramos": "2 o 3 líneas EN SEGUNDA PERSONA explicándole a la persona qué le pasa, en el idioma con el que ella lo contaría. Sin nombres de diagnóstico, sin porcentajes, sin probabilidades, sin la palabra hipótesis. Si todavía no sabés qué es, decí qué SÍ sabés: qué movimiento le duele, qué lo empeora, qué lo calma",
+          "como_empezamos": "1 o 2 líneas: qué vamos a hacer primero y por qué, en sus palabras"
+        },
         "fase_partida": una de: ${ORDEN_ESTRATEGIA.map(k => `"${k}"`).join(' | ')},
         "coincide_con_la_estrategia_que_rige": true | false,
         "por_que_me_aparto": "solo si pusiste false: qué hallazgo lo justifica. Si pusiste true, dejalo en null",
@@ -341,6 +345,21 @@ la cumple y el paciente queda trabado. Escaloná: el umbral de cada fase tiene
 que ser alcanzable desde donde la persona está hoy, y el de la última fase es
 el del alta. Si la métrica figura como "sin medir", no inventes un umbral
 sobre ella: pedí la medición en "faltantes_evaluacion".
+
+"para_el_paciente" — ESTO SE IMPRIME Y SE LE ENTREGA EN LA MANO
+Lo que escribas ahí va, tal cual, en la propuesta de tratamiento que la
+persona se lleva a su casa, con el precio al lado. Nadie se lo va a traducir.
+
+Escribilo como si se lo estuvieras explicando a ella sentada enfrente. Sin
+nombres de diagnóstico, sin grados, sin porcentajes, sin "probable", sin
+"hipótesis", sin "descartar", sin banderas rojas — ni siquiera para decir que
+no hay. Una persona que lee "radiculopatía C6, probabilidad moderada-alta" lo
+busca esa misma noche y llega asustada, o no empieza.
+
+Si todavía no tenés claro qué es, NO escribas que no se sabe. Decí lo que sí
+sabés: qué movimiento le duele, qué se lo empeora, qué se lo calma, y que las
+primeras sesiones van a servir también para terminar de entenderlo. Eso es
+honesto y además es verdad.
 
 LO QUE PEDÍS EN "faltantes_evaluacion" — LA REGLA MÁS IMPORTANTE DE TODAS
 Cada medición que pidas le cuesta al fisioterapeuta tiempo de camilla que no

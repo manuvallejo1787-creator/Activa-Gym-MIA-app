@@ -884,8 +884,14 @@ function ResultadoGenerado({ res, lbl, onAplicar, guardando, fs }) {
 // no después de que el cliente lo tenga en la mano.
 function PropuestaYAlta({ paciente, plan, evaluaciones = [], ultimaEval, fs }) {
   const [abierto, setAbierto] = useState(null);
+  // Lo que el plan YA sabe no se vuelve a tipear: las sesiones salen de la
+  // grilla y la duración y el inicio del plan. Un formulario que te pide lo
+  // que el sistema tiene es una forma de equivocarse.
   const [f, setF] = useState({
-    fechaInicio: '', sesiones: '', frecuencia: '2 por semana', duracionSemanas: plan?.semanas || '',
+    fechaInicio: plan?.fecha_inicio || '',
+    sesiones: (plan?.sesiones_plan || []).length || plan?.sesiones_presupuestadas || '',
+    frecuencia: '2 por semana',
+    duracionSemanas: plan?.semanas || '',
     anexoGym: '', contado: '', cuotas: '', valorCuota: '', validaHasta: '',
     observaciones: '', notaFinal: '',
   });
@@ -898,6 +904,9 @@ function PropuestaYAlta({ paciente, plan, evaluaciones = [], ultimaEval, fs }) {
   const porRegion = resolverTodasLasRegiones(ultimaEval || {});
   const resumenCliente = resumenParaCliente({
     porRegion, motivo: ultimaEval?.motivo || '', objetivoPaciente: ultimaEval?.objetivo || '',
+    // Lo que el razonador escribió PARA ELLA. Sin esto la sección salía con el
+    // tejido a secas, o vacía, y se leía como que no encontramos nada.
+    analisis: plan?.propuesta_ia?.analisis || null,
   });
   const precio = calcularPrecio({ contado: f.contado, cuotas: f.cuotas, valorCuota: f.valorCuota });
   const revision = revisarPropuesta({
