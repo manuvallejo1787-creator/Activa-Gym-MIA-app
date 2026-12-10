@@ -294,7 +294,9 @@ Respondé ÚNICAMENTE con este JSON:
     "duracion_total_semanas": número
   },
   "faltantes_evaluacion": [
-    { "que": "qué medir o registrar", "por_que": "qué hipótesis permite sostener o descartar" }
+    { "que": "qué medir o registrar",
+      "por_que": "a cuál de TUS hipótesis de arriba sostiene o descarta, nombrándola, o de qué criterio de avance va a salir",
+      "region": "para qué región de las evaluadas" }
   ],
   "advertencia": "la salvedad de que es una hipótesis de trabajo y qué queda sin cerrar"
 }
@@ -338,7 +340,35 @@ de la PRIMERA fase es poner una meta de alta como si fuera un escalón: nadie
 la cumple y el paciente queda trabado. Escaloná: el umbral de cada fase tiene
 que ser alcanzable desde donde la persona está hoy, y el de la última fase es
 el del alta. Si la métrica figura como "sin medir", no inventes un umbral
-sobre ella: pedí la medición en "faltantes_evaluacion".`;
+sobre ella: pedí la medición en "faltantes_evaluacion".
+
+LO QUE PEDÍS EN "faltantes_evaluacion" — LA REGLA MÁS IMPORTANTE DE TODAS
+Cada medición que pidas le cuesta al fisioterapeuta tiempo de camilla que no
+le sobra, y al paciente una consulta más larga. Así que pedí una SOLO si se
+cumplen las dos cosas:
+
+  1. SIRVE PARA ESTE CASO Y ESTAS REGIONES. Una dinamometría de prensión en un
+     caso de cadera es una medición perfecta que no cambia absolutamente nada:
+     ocupa diez minutos y no separa ninguna hipótesis de cadera ni puede ser
+     criterio de avance de cadera. No la pidas.
+  2. VA A TERMINAR EN ALGO. O separa dos de las hipótesis que vos mismo
+     escribiste arriba, o se convierte en un criterio de avance de alguna
+     fase que vos mismo propusiste. Si no termina en ninguna de las dos, no
+     la pidas, por buena que sea la prueba.
+
+En "por_que" tenés que nombrar la hipótesis o el criterio concreto. Si no
+podés nombrarlo, esa medición no va en la lista.
+
+Pedí pocas y en orden de lo que más cambia la conducta. Una lista de quince
+pruebas no se hace; una de tres, sí. Y la que no se hace no mide nada.
+
+LA EXCEPCIÓN, Y ES UNA SOLA
+Una medición que no sirve a ninguna hipótesis de la región SÍ se pide cuando
+es un tamizaje general que cambia el plan entero: por ejemplo la prensión como
+marcador de fuerza global en una persona mayor con sospecha de sarcopenia,
+porque si está por debajo del punto de corte, TODAS las dosis del plan
+cambian. En ese caso decilo con esas palabras en "por_que" —qué decisión del
+plan cambia— y no como "para completar la evaluación".`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

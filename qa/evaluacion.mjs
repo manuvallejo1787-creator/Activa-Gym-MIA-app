@@ -18,6 +18,7 @@
 // de dos fases se marque como ambiguo en vez de resolverse solo. Es la misma
 // regla de siempre: lo que no alcanza para afirmar algo se dice, no se
 // completa.
+import { mideParaEstasRegiones, MEDICIONES_POR_REGION } from '../src/fisioMedidas.js';
 import {
   ESTADO, estadoDeDato, BLOQUE_GENERAL, bloqueDeRegion, regionesDe,
   resolverRegion, resolverTodasLasRegiones, listaParaRazonar,
@@ -231,6 +232,35 @@ console.log('\n8. Los rangos de lesión');
   ok(RANGOS_LESION.slice(0, 4).every(r => Array.isArray(r.semanas)), 'los otros cuatro traen su ventana en semanas');
   ok(rangoLabel('mas_3_meses') === 'Más de 3 meses', 'cada rango tiene su etiqueta para la pantalla');
   ok(rangoLabel('cualquiera') === '', 'y un valor que no existe no imprime "undefined"');
+}
+
+
+console.log('\n9. Cada medición se pide SOLO si sirve para esa región (10/12/2026)');
+{
+  // Manu: "La dinamometría de prensión está perfecta, pero ¿qué tiene que ver
+  // en un caso de cadera? No tiene sentido y no sirve como criterio de avance.
+  // Ocupa tiempo y no cambia nada en el caso."
+  ok(mideParaEstasRegiones('dinamometria', ['hombro']) === true,
+    'la dinamometría de prensión se pide en hombro');
+  ok(mideParaEstasRegiones('dinamometria', ['muneca', 'codo']) === true, 'y en muñeca y codo');
+  ok(mideParaEstasRegiones('dinamometria', ['cadera']) === false,
+    'EL CASO DE MARIELA: en cadera NO se pide — no separa hipótesis ni puede ser criterio de avance ahí');
+  ok(mideParaEstasRegiones('dinamometria', ['rodilla', 'tobillo', 'lumbar']) === false,
+    'ni en rodilla, tobillo o columna lumbar');
+  ok(mideParaEstasRegiones('dinamometria', ['cadera', 'hombro']) === true,
+    'pero si entre las regiones evaluadas hay una de miembro superior, sí: alcanza con que sirva para una');
+
+  ok(mideParaEstasRegiones('ybalance', ['rodilla']) === true, 'el Y-Balance sí va en rodilla');
+  ok(mideParaEstasRegiones('ybalance', ['hombro']) === false, 'y no en hombro, por el mismo criterio al revés');
+
+  ok(mideParaEstasRegiones('rom', ['cadera']) === true,
+    'lo que no está en la tabla se sigue pidiendo siempre: la tabla es una excepción, no una lista blanca');
+  ok(mideParaEstasRegiones('dinamometria', []) === false, 'sin regiones elegidas no se pide nada de más');
+
+  ok(MEDICIONES_POR_REGION.dinamometria.porQueNoSirve,
+    'y cada medición explica POR QUÉ no sirve, para que no parezca un capricho');
+  ok(/todas las dosis/i.test(MEDICIONES_POR_REGION.dinamometria.siempreSi),
+    'con la única excusa para pedirla igual: que cambie el plan entero, no la evaluación de una región');
 }
 
 console.log(fallos === 0 ? '\n✅ evaluación por región: todo pasa\n' : `\n❌ evaluación por región: ${fallos} fallo(s)\n`);

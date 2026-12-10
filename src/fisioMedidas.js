@@ -40,6 +40,45 @@ export const REGIONES_LIST=[
 // Sin esto, en un papel que se le entrega al paciente salía "hombro".
 export const etiquetaRegion = (k) => REGIONES_LIST.find(r => r.k === k)?.label || k || '';
 
+// ─── QUÉ MEDICIÓN SIRVE EN QUÉ REGIÓN ─────────────────────────────────────
+// Manu, 10/12: "La dinamometría de prensión está perfecta, pero ¿qué tiene
+// que ver en un caso de cadera? No tiene sentido y no sirve como criterio de
+// avance. Ocupa tiempo y no cambia nada en el caso."
+//
+// Tiene razón, y el problema no era la IA: la pantalla la pedía SIEMPRE, en
+// todas las regiones, y el prompt le ofrecía el menú entero sin decirle para
+// qué sirve cada cosa en este caso.
+//
+// Una medición que no puede ser criterio de avance de ninguna región evaluada
+// le cuesta al fisio diez minutos de camilla y no cambia una sola decisión.
+//
+// `siempreSi` es la única excusa para pedirla igual: un tamizaje que cambia
+// el plan ENTERO, no la evaluación de una región. La prensión por debajo del
+// punto de corte en una persona mayor cambia todas las dosis, y eso sí vale
+// diez minutos — pero es una decisión del clínico, no un campo que aparece
+// solo.
+export const MEDICIONES_POR_REGION = {
+  dinamometria: {
+    label: 'Dinamometría de agarre',
+    regiones: ['cervical', 'hombro', 'codo', 'muneca', 'esc'],
+    siempreSi: 'Tamizaje de fuerza global: por debajo del punto de corte cambian TODAS las dosis del plan, no solo las de una región.',
+    porQueNoSirve: 'En miembro inferior y columna no separa hipótesis ni puede ser criterio de avance.',
+  },
+  ybalance: {
+    label: 'Y-Balance',
+    regiones: ['cadera', 'rodilla', 'tobillo', 'lumbar'],
+    siempreSi: null,
+    porQueNoSirve: 'Es una prueba de control dinámico de miembro inferior.',
+  },
+};
+
+// ¿Corresponde pedir esta medición para las regiones que se están evaluando?
+export function mideParaEstasRegiones(clave, regiones = []) {
+  const m = MEDICIONES_POR_REGION[clave];
+  if (!m) return true;   // lo que no está en la tabla se pide siempre
+  return (regiones || []).some(r => m.regiones.includes(r));
+}
+
 
 // ─── Normas de ROM por región ──────────────────────────────────────────────
 // `normal` es el rango de referencia: el porcentaje que se calcula contra él

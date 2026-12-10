@@ -18,7 +18,8 @@ import { IRRADIACION, IRRADIACION_LABEL, semaforoDeCarga } from "./fisioCriterio
 // inventar. Ver la cabecera de fisioMedidas.js.
 import { REGIONES_LIST, ROM_NORMS, TESTS_ESP, romNodo, romGrados, romObjDe,
          calcROMpct, calcROMpctMulti, calcDN4, calcYBalanceDiff, calcFMSTotal,
-         resumenClinicoMultiRegion } from "./fisioMedidas.js";
+         resumenClinicoMultiRegion ,
+         mideParaEstasRegiones, MEDICIONES_POR_REGION, etiquetaRegion} from "./fisioMedidas.js";
 
 // ─── PROTOCOLO POR REGIÓN Y FASE (para auto-carga en sesiones) ──────────────
 
@@ -1455,6 +1456,13 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
 
   // ── WIZARD DE EVALUACIÓN ──────────────────────────────────────────────
   const NuevaEval=()=>{
+    // Este hook va ANTES del return temprano, no donde se usa: un hook dentro
+    // de una rama se ejecuta unas veces sí y otras no, y React pierde la
+    // cuenta. Lo atajó eslint — es la misma familia del error que dejó la app
+    // en blanco el 27/11.
+    // Sirve para pedir una medición que no corresponde a la región, cuando el
+    // clínico tiene un motivo que la pantalla no puede saber.
+    const [pedirDina,setPedirDina]=useState(false);
     if(!currentEval)return null;
     const ev=currentEval;
     const set=(k,v)=>setCurrentEval(p=>({...p,[k]:v}));
@@ -1932,14 +1940,48 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
             ))}
               </div>);
             })}
+            {/* LA DINAMOMETRÍA SOLO DONDE SIRVE (10/12/2026)
+                Manu: "¿qué tiene que ver en un caso de cadera? Ocupa tiempo y
+                no cambia nada en el caso."
+                Se pedía siempre, en las diez regiones. En miembro inferior y
+                columna no separa ninguna hipótesis ni puede ser criterio de
+                avance: son diez minutos de camilla que no cambian una sola
+                decisión.
+                Queda la puerta para pedirla igual, pero con su motivo a la
+                vista: como tamizaje de fuerza global cambia TODAS las dosis
+                del plan, no las de una región. Eso sí vale diez minutos, y es
+                una decisión del clínico — no un campo que aparece solo. */}
+            {(() => {
+              const corresponde = mideParaEstasRegiones('dinamometria', regionesEv);
+              const yaCargada = !!(ev.dinamometria?.d || ev.dinamometria?.i);
+              if (!corresponde && !yaCargada && !pedirDina) return (
+                <div style={{...fs.card, background:'#F8FAFC'}}>
+                  <div style={{fontSize:11,fontWeight:700,color:GD,marginBottom:3}}>Dinamometría de agarre — no corresponde acá</div>
+                  <div style={{fontSize:10,color:GM,lineHeight:1.5,marginBottom:7}}>
+                    {MEDICIONES_POR_REGION.dinamometria.porQueNoSirve} No va a servir como criterio de avance de
+                    {' '}{regionesEv.map(r=>etiquetaRegion(r).toLowerCase()).join(' ni de ')}.
+                  </div>
+                  <div onClick={()=>setPedirDina(true)}
+                    style={{cursor:'pointer',display:'inline-block',padding:'5px 10px',borderRadius:6,
+                            border:`1px solid ${GL}`,fontSize:10,color:GD}}>
+                    Pedirla igual, como tamizaje de fuerza global
+                  </div>
+                  <div style={{fontSize:9,color:GM,marginTop:5,lineHeight:1.45}}>
+                    {MEDICIONES_POR_REGION.dinamometria.siempreSi}
+                  </div>
+                </div>
+              );
+              return (
             <div style={fs.card}>
-              <div style={{fontSize:12,fontWeight:700,marginBottom:8}}>Dinamometría de agarre</div>
+              <div style={{fontSize:12,fontWeight:700,marginBottom:8}}>Dinamometría de agarre
+                {!corresponde && <span style={{fontSize:9,fontWeight:400,color:GM}}> · como tamizaje de fuerza global</span>}</div>
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
                 <div><span style={fs.lbl}>Mano dominante (kg)</span><input type="number" value={ev.dinamometria.d} onChange={e=>setCurrentEval(p=>({...p,dinamometria:{...p.dinamometria,d:e.target.value}}))} style={fs.inp} placeholder="kg"/></div>
                 <div><span style={fs.lbl}>Mano no dominante (kg)</span><input type="number" value={ev.dinamometria.i} onChange={e=>setCurrentEval(p=>({...p,dinamometria:{...p.dinamometria,i:e.target.value}}))} style={fs.inp} placeholder="kg"/></div>
               </div>
               {ev.dinamometria.d&&ev.dinamometria.i&&(()=>{const d=Math.abs(parseFloat(ev.dinamometria.d)-parseFloat(ev.dinamometria.i));const p=(d/Math.max(parseFloat(ev.dinamometria.d),parseFloat(ev.dinamometria.i))*100).toFixed(0);return<div style={{marginTop:6,padding:'6px 10px',borderRadius:5,background:BG,fontSize:11}}>Déficit: <strong style={{color:parseFloat(p)>10?RJ:GN}}>{p}%</strong> {parseFloat(p)>10?'— Asimetría significativa':'— Normal'}</div>})()}
-            </div>
+            </div>);
+            })()}
           </div>
         );
         case 9: return(
