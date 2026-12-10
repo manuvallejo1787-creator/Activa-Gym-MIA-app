@@ -151,7 +151,7 @@ export function agendaDelPlan(plan, sesionesHechas = [], { hoy = iso(new Date())
       evaInicio: hecha?.eva_inicio ?? null,
       evaFin: hecha?.eva_fin ?? null,
       notas: hecha?.notas || '',
-      hechos: Array.isArray(hecha?.ejercicios_realizados) ? hecha.ejercicios_realizados : null,
+      hechos: leerLista(hecha?.ejercicios_realizados),
     };
   });
 
@@ -213,6 +213,34 @@ export function sesionParaEjecutar(plan, n, sesionesHechas = [], { hoy = iso(new
 // Devuelve la fila lista para `sesiones_clinicas`. Pura: la pantalla junta lo
 // que el fisio cargó y esto lo convierte, sin que nadie arme el objeto a mano
 // en medio de un onClick.
+//
+// LAS COLUMNAS REALES DE LA TABLA, LEÍDAS DE LA BASE EL 10/12/2026
+// Esta lista no es documentación: el arnés la compara contra lo que esta
+// función devuelve. Una columna inventada hace que PostgREST rechace la FILA
+// ENTERA, no el campo: así estuvo semanas sin guardarse la grilla de sesiones,
+// en silencio, por una sola columna que no existía.
+// La primera versión de esta función escribía `resuelto`, que no existe acá.
+export const COLUMNAS_SESION = [
+  'id', 'paciente_id', 'fecha', 'numero_sesion', 'fase', 'eva_inicio', 'eva_fin',
+  'objetivo_sesion', 'ejercicios_realizados', 'respuesta', 'criterios_avance',
+  'avance_fase', 'notas', 'proxima_sesion', 'created_at', 'criterios_lista',
+  'ejercicios_lista', 'region', 'regiones_secundarias', 'plan_clinico_id',
+  'semana_plan', 'sesion_plan_n', 'neural',
+];
+
+// `ejercicios_lista`, `ejercicios_realizados` y `criterios_avance` son columnas
+// de TEXTO, no jsonb. La pantalla vieja guardaba ahí una lista en prosa
+// ("Isométrico cuádriceps · Elevación pierna extendida"), linda para leer e
+// inservible para comparar lo prescrito con lo hecho. Y nadie la leía: hasta
+// hoy esa información se escribía y moría ahí.
+// Se guarda JSON dentro del texto, igual que ya hace `ejercicios_lista`, y se
+// lee con esto. Las filas viejas, en prosa, no parsean: quedan como "sin
+// registro detallado", que es exactamente lo que son.
+export function leerLista(v) {
+  if (Array.isArray(v)) return v;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  try { const x = JSON.parse(v); return Array.isArray(x) ? x : null; } catch { return null; }
+}
 export function filaDeSesion({
   plan, sesion, pacienteId, fecha, evaInicio = null, evaFin = null,
   realizados = [], notas = '', mediciones = {}, sesionId = null,
@@ -242,12 +270,16 @@ export function filaDeSesion({
       eva_fin: evaFin === '' ? null : evaFin,
       // Los dos lados de la misma pregunta: qué se prescribió y qué se hizo.
       // Guardar solo lo hecho pierde la diferencia, que es el dato clínico.
-      ejercicios_lista: prescritos.map(e => ({ id: e.id, nombre: e.nombre, param: e.param || '' })),
-      ejercicios_realizados: hechos.map(e => e.id),
+      // Las dos van como JSON dentro de una columna de texto (ver `leerLista`).
+      ejercicios_lista: JSON.stringify(
+        prescritos.map(e => ({ id: e.id, nombre: e.nombre, param: e.param || '' }))),
+      ejercicios_realizados: JSON.stringify(hechos.map(e => e.id)),
       notas,
       // Lo medido en la reevaluación de esa sesión, si la hubo.
-      criterios_avance: Object.keys(mediciones).length ? mediciones : null,
-      resuelto: false,
+      criterios_avance: Object.keys(mediciones).length ? JSON.stringify(mediciones) : null,
+      // La sesión queda numerada también en la cuenta vieja, que es la que
+      // mira la línea de tiempo del paciente y el informe de alta.
+      numero_sesion: sesion.n,
     },
     problemas: [],
     // Para que la pantalla pueda decirlo sin recalcular.

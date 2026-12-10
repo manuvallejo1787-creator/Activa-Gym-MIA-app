@@ -21,7 +21,7 @@
 import {
   tratamientosDe, ESTADO_TRATAMIENTO,
   agendaDelPlan, fechaPrevista, ESTADO_SESION,
-  sesionParaEjecutar, filaDeSesion,
+  sesionParaEjecutar, filaDeSesion, COLUMNAS_SESION, leerLista,
 } from '../src/tratamiento.js';
 
 let fallos = 0;
@@ -148,11 +148,30 @@ console.log('\n5. Dar la sesión: qué lleva y qué se guarda');
   ok(fila.sesion_plan_n === 1 && fila.semana_plan === 1, 'atada a su número de sesión y su semana del plan');
   ok(fila.plan_clinico_id === 'p1' && fila.paciente_id === 'pac1', 'y a su plan y su paciente');
 
-  // EL CONTROL: se guardan las DOS listas.
-  ok(fila.ejercicios_lista.length === 2, 'guarda los 2 ejercicios PRESCRITOS');
-  ok(fila.ejercicios_realizados.length === 1, 'y el 1 que efectivamente se hizo');
-  ok(fila.ejercicios_lista.length !== fila.ejercicios_realizados.length,
+  // ─── EL CONTROL QUE FALTABA: LA FILA CONTRA LA TABLA REAL ───────────────
+  // Esta función estaba "probada" y escribía una columna que no existe
+  // (`resuelto`). PostgREST rechaza la FILA ENTERA por una columna inventada:
+  // la sesión no se habría guardado nunca, en silencio, igual que la grilla.
+  // Las columnas se leyeron de la base el 10/12/2026.
+  {
+    const inventadas = Object.keys(fila).filter(k => !COLUMNAS_SESION.includes(k));
+    ok(inventadas.length === 0,
+      `NINGUNA COLUMNA INVENTADA (sobran: ${inventadas.join(', ') || 'ninguna'}) — una sola hace fallar la fila entera`);
+  }
+
+  // EL CONTROL: se guardan las DOS listas. Van como JSON dentro de columnas de
+  // TEXTO, que es lo que la tabla tiene; antes se mandaba el array crudo.
+  const prescritos = leerLista(fila.ejercicios_lista);
+  const realizados = leerLista(fila.ejercicios_realizados);
+  ok(typeof fila.ejercicios_lista === 'string' && prescritos,
+    'las listas viajan como texto, que es el tipo real de la columna, y se vuelven a leer');
+  ok(prescritos.length === 2, 'guarda los 2 ejercicios PRESCRITOS');
+  ok(realizados.length === 1, 'y el 1 que efectivamente se hizo');
+  ok(prescritos.length !== realizados.length,
     'LA DIFERENCIA ENTRE LAS DOS ES EL DATO CLÍNICO: si se saltearon ejercicios, eso explica por qué el criterio no avanzó');
+  ok(leerLista('Isométrico cuádriceps · Elevación pierna extendida') === null,
+    'y una fila vieja, escrita en prosa, se lee como "sin registro detallado" en lugar de romper');
+  ok(fila.numero_sesion === 1, 'la sesión queda numerada en la cuenta vieja, que es la que mira la línea de tiempo');
   ok(resumen === '1 de 2 ejercicios', 'y el resumen ya viene armado: ' + resumen);
   ok(fila.eva_inicio === 5 && fila.eva_fin === 3, 'con los dos EVA');
   ok(fila.notas.includes('pendular'), 'y la nota libre');
@@ -184,7 +203,9 @@ console.log('\n6. La reevaluación cae en la última sesión de la fase');
     plan: PLAN(), sesion: s3, pacienteId: 'pac1', fecha: '2026-12-08',
     realizados: ['e1'], mediciones: { eva_nocturno: '1' },
   });
-  ok(fila.criterios_avance?.eva_nocturno === '1', 'lo medido en la reevaluación viaja con la sesión');
+  // También como texto: la columna es de texto, igual que las dos listas.
+  ok(JSON.parse(fila.criterios_avance || '{}').eva_nocturno === '1',
+    'lo medido en la reevaluación viaja con la sesión');
   const { fila: sinMed } = filaDeSesion({ plan: PLAN(), sesion: s1, pacienteId: 'pac1', fecha: HOY, realizados: [] });
   ok(sinMed.criterios_avance === null, 'y en una sesión común queda en null, no en un objeto vacío');
 }

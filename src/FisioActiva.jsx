@@ -7,6 +7,7 @@ import { getPrintCSS } from "./printStyles.js";
 import DateInput from "./DateInput.jsx";
 import { useFisioPacientes, useSesionesClinicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId, useIncidencias} from "./db.js";
 import PlanClinico from "./PlanClinico.jsx";
+import { HistorialTratamientos, TratamientoAbierto, EjecutarSesion } from "./Tratamiento.jsx";
 import { prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
 import { normalizarEstrategia } from "./fases.js";
 import { RANGOS_LESION, resolverRegion } from "./evaluacion.js";
@@ -871,6 +872,15 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   const [showPacForm,setShowPacForm]=useState(false);
   const [viewingEval,setViewingEval]=useState(null);
   const [sesionPacId,setSesionPacId]=useState('');
+  // EL RECORRIDO LINEAL (10/12/2026)
+  // Manu: "Entras a clientes, seleccionas el cliente. Ahí ves todo su
+  // historial (…) entras en su último ingreso, y a partir de ahí podés ver su
+  // evaluación, análisis, plan y sesiones. Pudiendo acceder a cada sesión
+  // individualmente y llevarla a cabo. Necesito que tenga un orden lineal."
+  // Dos datos y nada más: qué tratamiento está abierto y qué sesión. El resto
+  // lo derivan las pantallas del plan y de las sesiones.
+  const [tratAbierto,setTratAbierto]=useState(null);
+  const [sesionN,setSesionN]=useState(null);
   // La pantalla HOY deja acá el paciente a abrir: se levanta una sola vez.
   useEffect(()=>{
     try{
@@ -889,6 +899,11 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   // LA VUELTA DEL PUENTE: las incidencias del gimnasio entran a la clínica.
   // Sin esto el puente era de ida, y un puente de ida es un alta con más pasos.
   const { incidencias: incidenciasGym } = useIncidencias();
+  // Las sesiones del paciente abierto, con su guardado. Antes esto vivía
+  // DENTRO de la ficha; el recorrido lineal lo necesita en tres pantallas
+  // (historial, tratamiento y la sesión que se está dando), así que se levanta
+  // acá una sola vez en lugar de abrir tres suscripciones a la misma tabla.
+  const { sesiones: sesionesPacActual, saveSesion: saveSesionClinica } = useSesionesClinicas(currentPac?.id||null);
   // La última evaluación del paciente, que es de donde el razonador clínico
   // saca TODO lo que sabe del caso: las 62 pruebas con su sensibilidad y
   // especificidad, DN4, ROM contra normas, dinamometría, escalas, ocupación y
@@ -1142,69 +1157,54 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   );
 
   // ── VER PACIENTE ──────────────────────────────────────────────────────
+  // ── VER PACIENTE · EL HISTORIAL DE TRATAMIENTOS ───────────────────────
+  // LO QUE HABÍA ACÁ Y POR QUÉ SE FUE (10/12/2026)
+  // Esta pantalla mostraba, una debajo de la otra: un comparador de dos
+  // evaluaciones, el análisis de IA, cuatro indicadores (dos de ellos —
+  // Y-Balance y FMS — pruebas de rendimiento del gimnasio, no clínicas), un
+  // panel de "criterios para avanzar" que todavía hablaba en fases
+  // COMERCIALES (N0 · RESTAURA) y se autoevaluaba con dos reglas escritas a
+  // mano, y una línea de tiempo que mezclaba todas las evaluaciones con todas
+  // las sesiones de cualquier tratamiento. Para dar una sesión había que
+  // saltar a otra pestaña y elegir al paciente de nuevo.
+  //
+  // Manu pidió orden lineal. Ahora acá hay una sola cosa: la lista de
+  // tratamientos de este paciente, el activo arriba. Todo lo demás vive
+  // DENTRO del tratamiento, donde tiene contexto.
+  //
+  // El comparador de evaluaciones no se borró: quedó abajo, plegado, porque
+  // sirve para mostrarle el antes y el después al paciente.
   const VerPaciente=()=>{
-    // El hook va ANTES del early-return de abajo — si currentPac es null en
-    // algunos renders y no en otros, un hook condicional rompe el orden de
-    // hooks de React (mismo tipo de bug que ya corregimos en App.jsx).
-    const{sesiones:sesionesPac}=useSesionesClinicas(currentPac?.id||null);
     const [ckA,setCkA]=useState('');
     const [ckB,setCkB]=useState('');
+    const [verComparador,setVerComparador]=useState(false);
     if(!currentPac)return null;
     const evals=currentPac.evaluaciones||[];
     const last=evals[evals.length-1];
-    const ei=last?.eva_reposo?calcEVA(last.eva_reposo):null;
-    const rp=last?calcROMpct(last.rom,currentPac.region):null;
-    const yb=last?calcYBalanceDiff(last.ybalance):null;
-    const fmsT=last?calcFMSTotal(last.fms):null;
-    const fase=last?.fase||'restaura';
-    const faseInfo=FASES_BASE[fase];
-    // Única fuente de criterios clínicos de avance — la misma que usa el
-    // registro de sesiones y el alta. Antes acá había una cuarta versión
-    // hardcodeada con Y-Balance/FMS (pruebas de rendimiento, no clínicas).
-    const faseRehabKey=resolverRegion(last||{},currentPac.region).estrategia;
-    const romPct=rp;
-    const protocoloClin=last?generarProtocoloRehab(currentPac.region,last.tejidoSospechado||'',last.objetivo||'',last.eva_reposo,romPct):[];
-    const faseClinObj=protocoloClin.find(f=>f.k===faseRehabKey);
-    const criterios=faseClinObj?faseClinObj.criterios:[];
-    const checkCriterioTexto=(c)=>{
-      if(/EVA/i.test(c)&&last?.eva_reposo)return parseFloat(last.eva_reposo)<=(fase==='restaura'?3:2);
-      if(/ROM/i.test(c)&&rp)return rp>(fase==='restaura'?70:fase==='activa'?85:90);
-      return null; // criterio cualitativo — sin dato objetivo para autoevaluar, lo marca el clínico a mano en la sesión
-    };
-    const criteriosCumplidos=criterios.filter(c=>checkCriterioTexto(c)===true).length;
 
-    // ── Checkpoint comparativo: primera evaluación vs. más reciente ──────
-    // "Antes y después" para mostrarle al cliente — ROM, fuerza/asimetrías,
-    // tests específicos, objetivo y fase, todo en un mismo PDF.
+    // ── Checkpoint comparativo: dos evaluaciones, antes y después ────────
     const exportCheckpoint=(idA,idB)=>{
       let inicial=evals.find(e=>e.id===idA);
       let final=evals.find(e=>e.id===idB);
-      if(inicial&&final&&inicial.fecha>final.fecha){[inicial,final]=[final,inicial];} // siempre de más vieja a más nueva
+      if(inicial&&final&&inicial.fecha>final.fecha){[inicial,final]=[final,inicial];}
       if(!inicial||!final||inicial.id===final.id){alert('Se necesitan al menos 2 evaluaciones (inicial y una posterior) para generar el checkpoint comparativo.');return;}
-      const eiI=inicial.eva_reposo?calcEVA(inicial.eva_reposo):null;
-      const eiF=final.eva_reposo?calcEVA(final.eva_reposo):null;
       const rpI=calcROMpct(inicial.rom,currentPac.region);
       const rpF=calcROMpct(final.rom,currentPac.region);
       const normsRom=ROM_NORMS[currentPac.region]||ROM_NORMS.lumbar;
       const movsComparables=normsRom.filter(n=>romGrados(inicial.rom,n.mov)!=null||romGrados(final.rom,n.mov)!=null);
-
-      // Tests específicos presentes en cualquiera de las dos evaluaciones
       const testsRegion=TESTS_ESP[currentPac.region]||[];
       const testsComparables=testsRegion.filter(t=>{
         const kI=t.n+'_Derecho',kI2=t.n+'_Izquierdo';
         return inicial.testsEsp?.[kI]||inicial.testsEsp?.[kI2]||final.testsEsp?.[kI]||final.testsEsp?.[kI2];
       });
-
       const dinI=inicial.dinamometria||{},dinF=final.dinamometria||{};
       const deficitDin=(d,i)=>{const dd=parseFloat(d),ii=parseFloat(i);if(isNaN(dd)||isNaN(ii)||Math.max(dd,ii)===0)return null;return Math.round(Math.abs(dd-ii)/Math.max(dd,ii)*100);};
       const defI=deficitDin(dinI.d,dinI.i), defF=deficitDin(dinF.d,dinF.i);
-
       const filaComp=(label,vi,vf,mejor)=>{
         const mejora=mejor==='menor'?(parseFloat(vf)<parseFloat(vi)):(parseFloat(vf)>parseFloat(vi));
         const color=(vi==null||vf==null||isNaN(parseFloat(vi))||isNaN(parseFloat(vf)))?'#999':(mejora?'#16A34A':'#DC2626');
         return `<div class="fila"><span class="fila-label">${label}</span><span class="fila-val">${vi??'—'} → <strong style="color:${color}">${vf??'—'}</strong></span></div>`;
       };
-
       const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Checkpoint — ${currentPac.nombre}</title><style>${getPrintCSS(NV,TL)}</style></head>
       <body>
       <div class="hdr"><div><div style="font-size:18px;font-weight:900;color:${NV}">FisioActiva Colonia</div><div style="font-size:10px;color:#666;letter-spacing:3px">CHECKPOINT DE EVOLUCIÓN</div></div><div style="text-align:right"><div style="font-size:14px;font-weight:700">${currentPac.nombre} ${currentPac.apellido}</div><div style="font-size:11px;color:#666">${REGIONES_LIST.find(r=>r.k===currentPac.region)?.label} · ${inicial.fecha} → ${final.fecha}</div></div></div>
@@ -1212,7 +1212,6 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
       <div class="title-alta" style="background:#EFF6FF;border-color:#93C5FD">
         <div style="font-size:12px;color:#666">${FASES_BASE[inicial.fase]?.badge||'—'} ${FASES_BASE[inicial.fase]?.label||''} → <strong style="color:${NV}">${FASES_BASE[final.fase]?.badge||'—'} ${FASES_BASE[final.fase]?.label||''}</strong></div>
         ${final.objetivo?`<div style="font-size:12px;color:#1D4ED8;margin-top:6px;font-style:italic">🎯 Objetivo: "${final.objetivo}"</div>`:''}
-        ${final._iaSugerencia?`<div style="font-size:10px;color:#555;margin-top:6px">${final._iaSugerencia}</div>`:''}
       </div>
 
       <div class="sec"><div class="sec-title">Dolor y funcionalidad general</div><div class="sec-body filas">
@@ -1247,6 +1246,7 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
       <script>window.onload=()=>{window.print()}<\/script></body></html>`;
       const w=window.open('','_blank');w.document.write(html);w.document.close();
     };
+
     return(
       <div style={{padding:'14px'}}>
         <button onClick={()=>setView('pacientes')} style={{...fs.btnG,marginBottom:12,fontSize:11}}>← Volver</button>
@@ -1263,50 +1263,31 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
               {last?.objetivo&&<div style={{fontSize:11,color:'#BAE6FD',marginTop:4}}>🎯 Objetivo: "{last.objetivo}"</div>}
             </div>
             <div style={{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}}>
+              <button onClick={()=>{setAltaPacId(currentPac.id);setView('altas');}} style={{...fs.btnG,fontSize:10,padding:'5px 10px',color:'#BAE6FD',borderColor:'#93C5FD'}}>🏁 Estado de alta</button>
               <button onClick={()=>{setCurrentEval(emptyEval());setEvalStep(0);setView('nueva-eval');}} style={fs.btnTL}>+ Nueva evaluación</button>
             </div>
           </div>
         </div>
-        {evals.length>=2&&(()=>{
-          const idA=ckA||evals[0]?.id;
-          const idB=ckB||evals[evals.length-1]?.id;
-          const etiqueta=(ev)=>`${ev.fecha} · ${ev.tipo==='inicial'?'Inicial':ev.tipo==='alta'?'Alta':'Reeval.'}`;
-          return(
-            <div style={{...fs.card,background:'#EFF6FF',border:'1px solid #93C5FD',marginBottom:12}}>
-              <div style={{fontSize:11,fontWeight:700,color:'#1D4ED8',marginBottom:6}}>📊 Checkpoint comparativo — elegí dos evaluaciones</div>
-              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
-                <div><span style={{...fs.lbl,fontSize:9}}>Evaluación A</span><select value={idA} onChange={e=>setCkA(e.target.value)} style={{...fs.sel,width:'100%'}}>{evals.map(ev=><option key={ev.id} value={ev.id}>{etiqueta(ev)}</option>)}</select></div>
-                <div><span style={{...fs.lbl,fontSize:9}}>Evaluación B</span><select value={idB} onChange={e=>setCkB(e.target.value)} style={{...fs.sel,width:'100%'}}>{evals.map(ev=><option key={ev.id} value={ev.id}>{etiqueta(ev)}</option>)}</select></div>
-              </div>
-              <button onClick={()=>exportCheckpoint(idA,idB)} disabled={idA===idB} style={{...fs.btnNV,width:'100%',padding:'8px',opacity:idA===idB?.4:1,cursor:idA===idB?'not-allowed':'pointer'}}>{idA===idB?'Elegí dos evaluaciones distintas':'📄 Generar PDF comparativo'}</button>
-            </div>
-          );
-        })()}
-        {/* Análisis IA de la evaluación */}
-        {last&&(()=>{
-          const _regsLast=(last.regiones&&last.regiones.length)?last.regiones:[last.region||'lumbar'];
-          const datosIA={
-            deterministico:resumenClinicoMultiRegion(currentPac,last),
-            nombre:currentPac.nombre,apellido:currentPac.apellido,
-            region:_regsLast.map(rk=>REGIONES_LIST.find(r=>r.k===rk)?.label||rk).join(' + '),
-            diagnostico:last.diagnosticoPT||last.diagnostico||'no registrado',
-            eva:`reposo ${last.eva_reposo||'—'} / movimiento ${last.eva_movimiento||'—'}`,
-            rom:rp?`${rp}% del normal (promedio de las regiones evaluadas)`:'no registrado',
-            fuerza:Object.keys(last.fuerza||{}).length?Object.entries(last.fuerza).filter(([,v])=>v!=='').map(([k,v])=>`${k}=${v}`).join(' · '):'no registrado',
-            screening:(()=>{const p=[];_regsLast.forEach(rk=>(TESTS_ESP[rk]||[]).forEach(t=>['Derecho','Izquierdo'].forEach(l=>{const r=last.testsEsp?.[rk+'::'+t.n+'_'+l]??last.testsEsp?.[t.n+'_'+l];if(r==='positivo')p.push(`${t.n} ${l} (${rk})`);})));return p.length?p.join(', '):'sin tests positivos';})(),
-            antropometria:last.antrop?.peso?`Peso ${last.antrop.peso}kg, Talla ${last.antrop.talla||'?'}cm, IMC ${last.antrop.imc||'?'}`:'no registrada',
-            objetivos:last.objetivo||'no especificados',
-            evolucion:last.evolucion||'no registrado',
-          };
-          // LO QUE HABÍA ACÁ (y por qué el botón verde no hacía nada)
-          // `AIAnalisisEvaluacion tipo="fisio"` era el análisis del GIMNASIO:
-          // le pedía a la IA una fase entre RESTAURA/ACTIVA/POTENCIA/RINDE
-          // —las comerciales— como si fueran clínicas. Y su botón "Aplicar"
-          // leía `ai.fase_sugerida`, un campo que el análisis clínico nunca
-          // devolvió, y escribía sobre `paciente.evaluaciones`, un array que
-          // dejó de existir cuando las evaluaciones pasaron a su tabla.
-          // Dos motivos independientes para no hacer nada, los dos en silencio.
-          return <div style={{marginBottom:12}}>
+
+        {/* LA LISTA DE TRATAMIENTOS. Es lo primero y lo único que importa acá:
+            de qué se trató este paciente, en qué orden, y cuál está abierto. */}
+        <Limite nombre="Historial de tratamientos"
+          quePasa="Los tratamientos siguen guardados: podés abrir el plan desde la pestaña del plan clínico.">
+          <HistorialTratamientos
+            paciente={currentPac}
+            planes={planesClinicos}
+            sesiones={sesionesPacActual||[]}
+            onAbrir={(t)=>{setTratAbierto(t);setView('tratamiento');}}
+            onNuevaEvaluacion={()=>{setCurrentEval(emptyEval());setEvalStep(0);setView('nueva-eval');}} />
+        </Limite>
+
+        {/* EL ANÁLISIS DE LA ÚLTIMA EVALUACIÓN. Está acá, y no dentro del
+            tratamiento, porque es la puerta por la que NACE un tratamiento:
+            lee la evaluación, propone el plan, y al aplicarlo se crea.
+            Una vez creado, el análisis guardado se ve en el paso 2 del
+            tratamiento. */}
+        {last&&(
+          <div style={{marginTop:14}}>
             <Limite nombre="Análisis y propuesta de plan"
               quePasa="La evaluación sigue guardada: podés volver a intentarlo.">
             <AIRazonadorEvaluacion
@@ -1316,148 +1297,40 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
               historial={evals.slice(0,-1)}
               onPlanCreado={async(plan)=>{ await savePlanClinico(plan); }} />
             </Limite>
-          </div>;
-        })()}
-        {/* KPIs */}
-        {last&&(
-          <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:8,marginBottom:12}}>
-            {[
-              {l:'EVA',v:last.eva_reposo||'—',c:ei?.color||GM,s:ei?.label||''},
-              {l:'ROM %',v:rp?`${rp}%`:'—',c:rp?(rp>90?GN:rp>70?AM:RJ):GM,s:rp?(rp>90?'Bueno':rp>70?'Moderado':'Limitado'):''},
-              {l:'Y-Balance Δ',v:yb?`${yb} cm`:'—',c:yb?(parseFloat(yb)<4?GN:parseFloat(yb)<8?AM:RJ):GM,s:yb?(parseFloat(yb)<4?'Normal':'Asimetría'):''},
-              {l:'FMS',v:fmsT||'—',c:fmsT?(fmsT>=14?GN:fmsT>=11?AM:RJ):GM,s:fmsT?(fmsT>=14?'Óptimo':fmsT>=11?'Moderado':'Riesgo'):''},
-            ].map((k,i)=>(
-              <div key={i} style={{...fs.card,textAlign:'center',borderTop:`3px solid ${k.c}`,padding:'10px 8px',marginBottom:0}}>
-                <div style={{fontSize:9,color:GM,textTransform:'uppercase',marginBottom:3}}>{k.l}</div>
-                <div style={{fontSize:20,fontWeight:800,color:k.c}}>{k.v}</div>
-                <div style={{fontSize:10,color:k.c}}>{k.s}</div>
-              </div>
-            ))}
           </div>
         )}
-        {/* Fase actual y criterios de evolución personalizados */}
-        {last&&(
-          <div style={{...fs.card,borderLeft:`4px solid ${faseInfo.color}`,marginBottom:12}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
-              <div>
-                <div style={{fontSize:13,fontWeight:700,color:faseInfo.color}}>{faseInfo.badge} · {faseInfo.label}</div>
-                <div style={{fontSize:11,color:GM}}>Criterios para avanzar a la siguiente fase</div>
-              </div>
-              <div style={{fontSize:20,fontWeight:800,color:criteriosCumplidos>=3?GN:AM}}>{criteriosCumplidos}/4</div>
-            </div>
-            {/* Criterios personalizados basados en el objetivo del paciente */}
-            <div style={{background:BG,borderRadius:7,padding:'10px 12px',marginBottom:8}}>
-              <div style={{fontSize:10,fontWeight:700,color:GD,marginBottom:6,textTransform:'uppercase'}}>
-                Criterios personalizados — Objetivo: "{last.objetivo||'No especificado'}"
-              </div>
-              {criterios.map((c,i)=>{
-                const cumplido=checkCriterioTexto(c);
+
+        {/* El comparador, plegado. Sirve para mostrarle al paciente el antes y
+            el después; no para tomar decisiones clínicas. */}
+        {evals.length>=2&&(
+          <div style={{marginTop:14}}>
+            {!verComparador
+              ?<button onClick={()=>setVerComparador(true)} style={{...fs.btnG,fontSize:11,width:'100%',padding:'9px'}}>
+                 📊 Comparar dos evaluaciones (antes y después, para el paciente)
+               </button>
+              :(()=>{
+                const idA=ckA||evals[0]?.id;
+                const idB=ckB||evals[evals.length-1]?.id;
+                const etiqueta=(ev)=>`${ev.fecha} · ${ev.tipo==='inicial'?'Inicial':ev.tipo==='alta'?'Alta':'Reeval.'}`;
                 return(
-                  <div key={i} style={{display:'flex',gap:8,alignItems:'flex-start',padding:'5px 0',borderBottom:i<criterios.length-1?`1px solid ${GL}`:'none'}}>
-                    <span style={{color:cumplido===true?GN:cumplido===false?RJ:AM,flexShrink:0,fontWeight:700,fontSize:12}}>
-                      {cumplido===true?'✓':cumplido===false?'✗':'→'}
-                    </span>
-                    <span style={{fontSize:11,color:cumplido===true?GD:cumplido===false?RJ:GD,lineHeight:1.4}}>{c}</span>
+                  <div style={{...fs.card,background:'#EFF6FF',border:'1px solid #93C5FD'}}>
+                    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
+                      <div style={{fontSize:11,fontWeight:700,color:'#1D4ED8'}}>📊 Antes y después — elegí dos evaluaciones</div>
+                      <button onClick={()=>setVerComparador(false)} style={{...fs.btnG,fontSize:10,padding:'2px 8px'}}>Cerrar</button>
+                    </div>
+                    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}}>
+                      <div><span style={{...fs.lbl,fontSize:9}}>Evaluación A</span><select value={idA} onChange={e=>setCkA(e.target.value)} style={{...fs.sel,width:'100%'}}>{evals.map(ev=><option key={ev.id} value={ev.id}>{etiqueta(ev)}</option>)}</select></div>
+                      <div><span style={{...fs.lbl,fontSize:9}}>Evaluación B</span><select value={idB} onChange={e=>setCkB(e.target.value)} style={{...fs.sel,width:'100%'}}>{evals.map(ev=><option key={ev.id} value={ev.id}>{etiqueta(ev)}</option>)}</select></div>
+                    </div>
+                    <button onClick={()=>exportCheckpoint(idA,idB)} disabled={idA===idB} style={{...fs.btnNV,width:'100%',padding:'8px',opacity:idA===idB?.4:1,cursor:idA===idB?'not-allowed':'pointer'}}>{idA===idB?'Elegí dos evaluaciones distintas':'📄 Generar PDF comparativo'}</button>
                   </div>
                 );
-              })}
-            </div>
-            <div style={{display:'flex',gap:10,alignItems:'center'}}>
-              <div style={{background:GL,borderRadius:99,height:6,flex:1,overflow:'hidden'}}>
-                <div style={{width:(criterios.length?criteriosCumplidos/criterios.length*100:0)+'%',background:criteriosCumplidos>=criterios.length*0.75?GN:AM,height:'100%',borderRadius:99}}/>
-              </div>
-              {criterios.length>0&&criteriosCumplidos>=criterios.length*0.75&&<span style={{fontSize:11,fontWeight:700,color:GN}}>Listo para avanzar →</span>}
-            </div>
+              })()}
           </div>
         )}
-        {/* Línea de tiempo del tratamiento — evaluación inicial, sesiones y
-            reevaluaciones juntas en orden cronológico, con el estado de alta
-            al final. Antes esto vivía repartido en 3 pestañas sin conexión:
-            "Pacientes" (evaluaciones), "Sesiones" y "Altas" por separado. */}
-        <div style={fs.card}>
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
-            <div style={{fontSize:12,fontWeight:700}}>Historial del tratamiento</div>
-            {/* REGIONES EN TRATAMIENTO — un paciente puede tener más de un
-                cuadro en paralelo (p. ej. hombro en protección y lumbar en
-                carga progresiva). El protocolo, la fase y las restricciones al
-                gym se calculan sobre la región seleccionada acá. */}
-            {regionesTratadas.length>1&&(
-              <div style={{background:'#EFF6FF',border:`1px solid #93C5FD`,borderRadius:8,padding:'8px 10px',marginBottom:9}}>
-                <div style={{fontSize:10,fontWeight:800,color:NV,marginBottom:6}}>
-                  🩺 {regionesTratadas.length} REGIONES EN TRATAMIENTO — elegí sobre cuál trabajar
-                </div>
-                <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
-                  {regionesTratadas.map(rk=>{
-                    const evs=evalsPorRegion[rk]||[];
-                    const ult=evs.slice(-1)[0];
-                    const act=rk===regionFoco;
-                    const rl=REGIONES_LIST.find(r=>r.k===rk);
-                    return(
-                      <div key={rk} onClick={()=>setRegionSel(rk)} style={{cursor:'pointer',padding:'6px 10px',borderRadius:7,border:`2px solid ${act?(rl?.color||NV):GL}`,background:act?`${rl?.color||NV}18`:WH,minWidth:112}}>
-                        <div style={{fontSize:11,fontWeight:800}}>{rl?.label||rk}</div>
-                        <div style={{fontSize:9,color:GM,marginTop:1}}>
-                          {FASES_BASE[ult?.fase]?.badge||'—'} · EVA {ult?.eva_movimiento||ult?.eva_reposo||'—'} · {evs.length} eval.
-                        </div>
-                        <div style={{fontSize:8,color:GM}}>últ. {ult?.fecha||'—'}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div style={{fontSize:9,color:GM,marginTop:6,fontStyle:'italic'}}>
-                  Para tratar una región nueva en paralelo, cargá una evaluación eligiendo esa región.
-                </div>
-              </div>
-            )}
-            <button onClick={()=>{setAltaPacId(currentPac.id);setView('altas');}} style={{...fs.btnG,fontSize:10,padding:'4px 9px',color:GN,borderColor:GN}}>🏁 Ver estado de alta</button>
-            <button onClick={()=>setView('plan-clinico')} style={{...fs.btnG,fontSize:10,padding:'4px 9px',color:MOV,borderColor:MOV}}>🗓️ Plan clínico</button>
-          </div>
-          {(()=>{
-            const eventos=[
-              ...evals.map(ev=>({tipo:'eval',fecha:ev.fecha,data:ev,orden:1})),
-              ...(sesionesPac||[]).map(s=>({tipo:'sesion',fecha:s.fecha,data:s,orden:0})),
-            ].sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||'')||a.orden-b.orden);
-            if(eventos.length===0)return <div style={{textAlign:'center',padding:20,color:GM,fontSize:12}}>Sin evaluaciones ni sesiones registradas todavía.</div>;
-            return eventos.map((evt,i)=>{
-              if(evt.tipo==='eval'){
-                const ev=evt.data;
-                const etiqueta=ev.tipo==='inicial'?'📋 Evaluación Inicial':ev.tipo==='reeval'?'🔄 Reevaluación':'🏁 Alta Clínica';
-                return(
-                  <div key={'e'+ev.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 10px',borderRadius:7,background:'#EFF6FF',marginBottom:6,border:`1px solid #93C5FD`,borderLeft:`3px solid ${NV}`}}>
-                    <div>
-                      <div style={{fontSize:12,fontWeight:700}}>{etiqueta} · {ev.fecha}</div>
-                      <div style={{fontSize:10,color:GM}}>
-                        {REGIONES_LIST.find(r=>r.k===ev.region)?.label}
-                        {ev.eva_reposo&&` · EVA ${ev.eva_reposo}`}
-                        {ev.fase&&` · ${FASES_BASE[ev.fase]?.badge}`}
-                        {ev.objetivo&&` · "${ev.objetivo.slice(0,30)}"`}
-                      </div>
-                    </div>
-                    <div style={{display:'flex',gap:6}}>
-                      <button onClick={()=>{setViewingEval(ev);setView('ver-eval');}} style={{...fs.btnNV,fontSize:10,padding:'3px 9px'}}>Ver</button>
-                      <button onClick={()=>editarEval(ev,currentPac)} title="Corregir datos o reasignar a otro paciente" style={{...fs.btnG,fontSize:10,padding:'3px 9px'}}>✏️ Editar</button>
-                      {i===eventos.length-1&&<button onClick={()=>{setCurrentEval({...emptyEval(),tipo:'reeval',region:ev.region,objetivo:ev.objetivo});setEvalStep(0);setView('nueva-eval');}} style={{...fs.btnTL,fontSize:10,padding:'3px 9px'}}>Reeval.</button>}
-                    </div>
-                  </div>
-                );
-              }
-              const s=evt.data;
-              const evaMejoro=s.eva_fin<s.eva_inicio;
-              return(
-                <div key={'s'+s.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'7px 10px',borderRadius:7,background:BG,marginBottom:6,marginLeft:14,border:`1px solid ${GL}`,borderLeft:`3px solid ${evaMejoro?GN:AM}`}}>
-                  <div>
-                    <div style={{fontSize:11,fontWeight:700}}>📝 Sesión #{s.numero_sesion} · {s.fecha}</div>
-                    <div style={{fontSize:10,color:GM}}>EVA {s.eva_inicio}→{s.eva_fin}{s.avance_fase?' · ✅ Avance de fase':''}</div>
-                  </div>
-                  <button onClick={()=>{setSesionPacId(currentPac.id);setView('sesiones');}} style={{...fs.btnG,fontSize:9,padding:'3px 8px'}}>Ver</button>
-                </div>
-              );
-            });
-          })()}
-        </div>
       </div>
     );
   };
-
   // ── WIZARD DE EVALUACIÓN ──────────────────────────────────────────────
   const NuevaEval=()=>{
     // Este hook va ANTES del return temprano, no donde se usa: un hook dentro
@@ -2998,7 +2871,27 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
       savePlan={savePlanClinico} deletePlan={deletePlanClinico}
       sesiones={todasSesiones?.filter(x=>x.paciente_id===currentPac?.id)||[]}
       incidencias={(incidenciasGym||[]).filter(i=>i&&!i.resuelto&&(i.cliente_nombre||'').toLowerCase().includes((currentPac?.nombre||'@@').toLowerCase()))}
-      onVolver={()=>setView('ver-paciente')} fs={fs}/>,
+      onVolver={()=>setView(tratAbierto?'tratamiento':'ver-paciente')} fs={fs}/>,
+    // EL TRATAMIENTO ABIERTO Y LA SESIÓN QUE SE ESTÁ DANDO (10/12/2026)
+    // Componentes de verdad, no funciones invocadas: cada uno con sus propios
+    // hooks, montados sólo cuando se entra. La `key` de la sesión la remonta
+    // al cambiar de número, así los campos cargados no se arrastran de una
+    // sesión a la otra.
+    tratamiento:<TratamientoAbierto
+      tratamiento={tratAbierto} paciente={currentPac}
+      evaluaciones={currentPac?.evaluaciones||[]}
+      sesiones={sesionesPacActual||[]}
+      onVolver={()=>{setTratAbierto(null);setView('ver-paciente');}}
+      onAbrirSesion={(n)=>{setSesionN(n);setView('sesion');}}
+      onVerEvaluacion={(ev)=>{setViewingEval(ev);setView('ver-eval');}}
+      onAbrirPlan={()=>setView('plan-clinico')}
+      onEvaluar={()=>{setCurrentEval(emptyEval());setEvalStep(0);setView('nueva-eval');}} />,
+    sesion:<EjecutarSesion
+      key={`${tratAbierto?.id||'x'}_${sesionN}`}
+      tratamiento={tratAbierto} paciente={currentPac} n={sesionN}
+      sesiones={sesionesPacActual||[]}
+      saveSesion={saveSesionClinica}
+      onVolver={()=>{setSesionN(null);setView('tratamiento');}} />,
     dashboard:Dashboard(),pacientes:PacientesView(),'ver-paciente':VerPaciente(),'nueva-eval':NuevaEval(),'ver-eval':VerEval(),
     kpis:KPIs(),protocolos:Protocolos(),altas:AltasCli(),sesiones:RegistroSesiones(),
     reevals:<div style={{padding:'14px'}}><div style={{fontSize:14,fontWeight:700,marginBottom:12}}>Re-evaluaciones</div>{pacientes.filter(p=>p.evaluaciones.length>0).map(p=>{const l=p.evaluaciones[p.evaluaciones.length-1];return(<div key={p.id} style={{...fs.card,borderLeft:`4px solid ${AM}`,marginBottom:8}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><div><div style={{fontSize:12,fontWeight:700}}>{p.nombre} {p.apellido}</div><div style={{fontSize:10,color:GM}}>Última eval.: {l?.fecha} · {FASES_BASE[l?.fase]?.badge}</div>{l?.objetivo&&<div style={{fontSize:10,color:TL}}>🎯 "{l.objetivo}"</div>}</div><button onClick={()=>{setCurrentPac(p);setCurrentEval({...emptyEval(),tipo:'reeval',region:p.region,objetivo:l?.objetivo||''});setEvalStep(0);setView('nueva-eval');}} style={{...fs.btnTL,fontSize:10,padding:'4px 10px'}}>Re-evaluar</button></div></div>);})}
