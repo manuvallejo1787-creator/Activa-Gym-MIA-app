@@ -17,6 +17,7 @@
 
 import { useState, useMemo, useEffect } from "react";
 import { AIRazonadorClinico } from "./AIActiva.jsx";
+import { Limite } from "./Limite.jsx";
 import { informeRehabHTML, informeAltaHTML } from "./pdfRehab.js";
 import { resumenClinico, objetivosParaActiva, luzVerdeParaActiva, faseVigente, vueltaDelPuente } from "./altaClinica.js";
 import { medicionesQuePide, evaluarFase } from "./fisioCriterios.js";
@@ -140,20 +141,32 @@ export default function PlanClinico({
       {/* ── LOS DOS DOCUMENTOS DE ENTREGA ────────────────────────────────
           La propuesta se entrega ANTES de empezar y el alta DESPUÉS. Los
           dos salen del mismo plan, así que no hay nada que volver a cargar. */}
+      {/* Cada panel con su propio límite: si uno se rompe, muestra que se
+          rompió ÉL y lo de al lado sigue andando. El 10/12 un nombre mal
+          escrito acá dejó a Manu sin clínica y sin gimnasio al mismo tiempo. */}
       {activo && (
-        <VueltaDelGimnasio
-          plan={activo} evaluaciones={evaluaciones} incidencias={incidencias} fs={fs} />
+        <Limite nombre="Lo que vuelve del gimnasio"
+          quePasa="Las incidencias del gimnasio no se pudieron cruzar con este plan.">
+          <VueltaDelGimnasio
+            plan={activo} evaluaciones={evaluaciones} incidencias={incidencias} fs={fs} />
+        </Limite>
       )}
 
       {activo && (
-        <Reevaluacion
-          paciente={paciente} plan={activo} evaluaciones={evaluaciones} fs={fs} />
+        <Limite nombre="Reevaluación periódica"
+          quePasa="Podés seguir usando el plan y las sesiones mientras tanto.">
+          <Reevaluacion
+            paciente={paciente} plan={activo} evaluaciones={evaluaciones} fs={fs} />
+        </Limite>
       )}
 
       {activo && (
-        <PropuestaYAlta
-          paciente={paciente} plan={activo} evaluaciones={evaluaciones}
-          ultimaEval={ultimaEval} fs={fs} />
+        <Limite nombre="Propuesta y alta"
+          quePasa="Los documentos de entrega no se pudieron armar con este plan.">
+          <PropuestaYAlta
+            paciente={paciente} plan={activo} evaluaciones={evaluaciones}
+            ultimaEval={ultimaEval} fs={fs} />
+        </Limite>
       )}
 
       <GeneradorHorizonte

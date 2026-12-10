@@ -11,6 +11,7 @@ import { prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } f
 import { normalizarEstrategia } from "./fases.js";
 import { RANGOS_LESION, resolverRegion } from "./evaluacion.js";
 import { AIAnalisisEvaluacion, AIRazonadorEvaluacion} from "./AIActiva.jsx";
+import { Limite } from "./Limite.jsx";
 import { IRRADIACION, IRRADIACION_LABEL, semaforoDeCarga } from "./fisioCriterios.js";
 // Las medidas y el serializador de la evaluación se mudaron a su propio archivo
 // para que la capa de IA pueda importarlos: encerrados acá adentro, el
@@ -1306,12 +1307,15 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
           // dejó de existir cuando las evaluaciones pasaron a su tabla.
           // Dos motivos independientes para no hacer nada, los dos en silencio.
           return <div style={{marginBottom:12}}>
+            <Limite nombre="Análisis y propuesta de plan"
+              quePasa="La evaluación sigue guardada: podés volver a intentarlo.">
             <AIRazonadorEvaluacion
               evaluacion={last} paciente={currentPac}
               resumenDeterminista={resumenClinicoMultiRegion(currentPac,last)}
               reglas={reglas}
               historial={evals.slice(0,-1)}
               onPlanCreado={async(plan)=>{ await savePlanClinico(plan); }} />
+            </Limite>
           </div>;
         })()}
         {/* KPIs */}

@@ -100,6 +100,42 @@ try {
     raiz: (document.getElementById('root')?.innerHTML || '').length,
   }));
 
+  // ── TOCAR LOS BOTONES, NO SOLO ABRIR LA APP (10/12/2026) ────────────────
+  // Manu tocó "Reevaluaciones periódicas" y vio la app en blanco. Este
+  // chequeo había dicho "arranca sin errores" minutos antes, y era cierto:
+  // abría la app y miraba la consola, pero NO TOCABA NINGÚN BOTÓN. Un panel
+  // que se rompe al abrirlo era invisible.
+  //
+  // Es la misma lección del 27/11 un nivel más adentro: aquella vez salud
+  // decía "se puede desplegar" mientras la app no arrancaba. Ahora decía
+  // "arranca" mientras una pantalla se rompía al primer clic.
+  //
+  // No simula a un usuario de verdad —no hay datos cargados acá— pero toca
+  // todo lo que se pueda tocar sin romper nada, que es donde viven los
+  // undefined.map() recién escritos.
+  let clics = 0;
+  try {
+    const clickeables = await pagina.$$('button, [role="button"]');
+    for (const el of clickeables.slice(0, 40)) {
+      try {
+        const txt = ((await el.innerText()) || '').trim();
+        // Lo que borra, cierra sesión o abre una ventana del sistema no se
+        // toca: el chequeo tiene que ser seguro de correr mil veces.
+        if (/borrar|eliminar|salir|cerrar sesión|imprimir|descargar|archivar/i.test(txt)) continue;
+        if (!(await el.isVisible()) || !(await el.isEnabled())) continue;
+        await el.click({ timeout: 1200 });
+        clics++;
+        await pagina.waitForTimeout(140);
+      } catch { /* un botón que no se deja tocar no es un error de la app */ }
+    }
+    await pagina.waitForTimeout(600);
+  } catch { /* si no hay nada que tocar, el chequeo de arranque ya corrió */ }
+
+  const tras = await pagina.evaluate(() => ({
+    texto: (document.body.innerText || '').trim(),
+    raiz: (document.getElementById('root')?.innerHTML || '').length,
+  }));
+
   await navegador.close();
 
   // Se desduplican: un mismo error de React se repite varias veces y no aporta.
@@ -112,8 +148,13 @@ try {
   } else if (/Error al cargar la aplicación/i.test(visible.texto)) {
     console.log('✗ Se ve el cartel de "Error al cargar la aplicación".');
     console.log('   ' + visible.texto.slice(0, 200));
+  } else if (tras.raiz < 200) {
+    console.log(`✗ LA APP SE ROMPIÓ AL TOCAR UN BOTÓN: quedó con ${tras.raiz} caracteres después de ${clics} clic(s).`);
+  } else if (/Error al cargar la aplicación/i.test(tras.texto)) {
+    console.log(`✗ "Error al cargar la aplicación" apareció DESPUÉS de tocar un botón (${clics} clic(s)).`);
+    console.log('   ' + tras.texto.slice(0, 200));
   } else {
-    console.log(`✓ Arranca y pinta (${visible.raiz} caracteres en pantalla, sin errores de consola).`);
+    console.log(`✓ Arranca y pinta (${visible.raiz} caracteres), y sobrevive a ${clics} clic(s) sin errores de consola.`);
     codigo = 0;
   }
 } catch (e) {
