@@ -231,6 +231,42 @@ console.log('\n3. La sesión que se está dando');
   ok(/pase de fase/.test(r.html),
     'y explica que con una sola sesión cargada el criterio queda pendiente, en lugar de darlo por bueno');
 
+  // ─── LA SESIÓN DETALLADA, EN PANTALLA (10/12/2026) ─────────────────────
+  // Manu: "ejercicios vagos y sueltos (…) necesito una sesión detallada, con
+  // cada etapa, ejercicios y series/reps/tiempos". Esto controla que los
+  // bloques estén DIBUJADOS, no sólo calculados.
+  ok(/La sesión, paso por paso/.test(r.html), 'la sesión se presenta paso por paso');
+  ['Preparación del tejido', 'Movilidad activa y pasiva', 'Isométricos y activación',
+   'Estiramientos asistidos', 'Relajación del tejido'].forEach(b =>
+    ok(r.html.includes(b), `  con el bloque "${b}" en pantalla`));
+  ok(!r.html.includes('Carga progresiva</div>') || !/4\. Carga progresiva/.test(r.html),
+    '  y SIN el bloque de carga, porque esta sesión está en protección');
+
+  // La dosis de cada bloque, que es el reclamo concreto: series/reps/tiempos.
+  ok(/Dosis de este bloque/.test(r.html), '  cada bloque con su propia dosis');
+  ok(/8 a 12 min/.test(r.html), '  la preparación del tejido en minutos');
+  ok(/30 a 45 s sostenidos/.test(r.html), '  el isométrico en segundos sostenidos');
+  ok(/20 a 30 s por sostén/.test(r.html), '  y el estiramiento en sostenes');
+  // Tres unidades distintas en la misma pantalla: antes era una sola dosis
+  // para toda la sesión, la de la fase.
+  const unidades = ['min', 'sostenidos', 'por sostén', 'repeticiones']
+    .filter(u => r.html.includes(u));
+  ok(unidades.length >= 3,
+    `  TRES UNIDADES DISTINTAS en la misma sesión (${unidades.length}): antes era una sola para todo`);
+
+  // Terapia manual e IASTM, que no existían en el sistema.
+  ok(/Movilización glenohumeral/.test(r.html),
+    '  y la terapia manual, con su técnica nombrada: no existía en el sistema');
+  ok(/Sobre:/.test(r.html), '  sobre qué estructura se aplica');
+  ok(/Decúbito lateral|Supino|Prono/.test(r.html),
+    '  y CÓMO se aplica, que es la diferencia entre un nombre suelto y una indicación');
+
+  // El total de items marcables tiene que ser mayor que los ejercicios
+  // sueltos que había antes.
+  const marcas = (r.html.match(/☐|☑/g) || []).length;
+  ok(marcas >= 8,
+    `  y ${marcas} items marcables por separado, contra los 1-2 ejercicios sueltos de antes`);
+
   // Una sesión que no existe: ni pantalla en blanco ni objeto a medias.
   const r9 = dibujar(EjecutarSesion, { ...base, n: 99 });
   ok(!r9.error && r9.html.includes('no existe'),

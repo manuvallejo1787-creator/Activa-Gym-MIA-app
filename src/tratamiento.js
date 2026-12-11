@@ -249,6 +249,11 @@ export function filaDeSesion({
   // contra la sesión anterior para resolver el eje neural; es jsonb de verdad
   // en la tabla, así que va como objeto y no como texto.
   neural = null,
+  // Lo que la sesión puso EN PANTALLA, que desde el 10/12 no son sólo los
+  // ejercicios del catálogo: son los items de los seis bloques, técnicas
+  // manuales e IASTM incluidos. Si no se pasa, se cae a los ejercicios del
+  // plan, que es lo que había antes.
+  prescritos: prescritosDePantalla = null,
 } = {}) {
   if (!plan?.id || !sesion) return { fila: null, problemas: ['Falta el plan o la sesión.'] };
   const problemas = [];
@@ -256,7 +261,9 @@ export function filaDeSesion({
   if (!pacienteId) problemas.push('Falta el paciente.');
   if (problemas.length) return { fila: null, problemas };
 
-  const prescritos = (sesion.ejercicios || []).filter(e => e.activo !== false);
+  const prescritos = Array.isArray(prescritosDePantalla) && prescritosDePantalla.length
+    ? prescritosDePantalla
+    : (sesion.ejercicios || []).filter(e => e.activo !== false);
   const hechos = prescritos.filter(e => realizados.includes(e.id));
 
   return {

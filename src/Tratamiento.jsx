@@ -31,6 +31,7 @@ import { Limite } from "./Limite.jsx";
 import {
   tratamientosDe, agendaDelPlan, sesionParaEjecutar, filaDeSesion,
 } from "./tratamiento.js";
+import { armarSesionDetallada } from "./bloquesSesion.js";
 import { etiquetaRegion } from "./fisioMedidas.js";
 import { IRRADIACION, IRRADIACION_LABEL } from "./fisioCriterios.js";
 
@@ -481,6 +482,23 @@ export function EjecutarSesion({
     () => (plan ? sesionParaEjecutar(plan, n, sesiones) : null),
     [plan, n, sesiones]);
 
+  // LA SESIÓN DETALLADA: los bloques con su dosis. Se arma de la región y la
+  // fase de esta sesión más los ejercicios que el plan prescribió. Si la fase
+  // que llega no es clínica, `armarSesionDetallada` lanza error a propósito
+  // (fue el bug de noviembre) y acá se atrapa para no tirar la pantalla.
+  const detallada = useMemo(() => {
+    if (!s) return null;
+    const reg = s.regiones?.[0]?.region || s.region || null;
+    if (!reg || !s.fase) return null;
+    try {
+      return armarSesionDetallada({ region: reg, estrategia: s.fase, ejercicios: s.ejercicios || [] });
+    } catch { return null; }
+  }, [s]);
+
+  const totalItems = detallada
+    ? detallada.bloques.reduce((n, b) => n + b.items.length, 0)
+    : (s?.ejercicios || []).filter(e => e.activo !== false).length;
+
   // `agendaDelPlan` ya devolvió esto parseado: lo que la sesión guardó como
   // texto vuelve como lista de ids, o null si la fila es de las viejas.
   const yaHechos = s?.hechos || [];
@@ -510,7 +528,13 @@ export function EjecutarSesion({
     );
   }
 
-  const prescritos = (s.ejercicios || []).filter(e => e.activo !== false);
+  // Lo que se guarda como prescrito es TODO lo que la sesión detallada puso
+  // en pantalla —técnicas manuales incluidas—, no sólo los ejercicios del
+  // catálogo: si el fisio no hizo la preparación del tejido, eso es un dato.
+  const prescritos = detallada
+    ? detallada.bloques.flatMap(b => b.items.map(i => ({
+        id: i.id, nombre: i.nombre, param: b.dosisEnPalabras || '', bloque: b.id })))
+    : (s.ejercicios || []).filter(e => e.activo !== false);
   const toggle = (id) => setHechos(prev => {
     const x = new Set(prev);
     if (x.has(id)) x.delete(id); else x.add(id);
@@ -523,7 +547,7 @@ export function EjecutarSesion({
       plan, sesion: s, pacienteId: paciente.id, fecha,
       evaInicio: evaIni, evaFin: evaFin,
       realizados: [...hechos], notas, mediciones: medidas, neural,
-      sesionId: s.sesionId,
+      prescritos, sesionId: s.sesionId,
     });
     if (!fila) { setAviso({ mal: true, texto: problemas.join(' ') }); return; }
     setGuardando(true);
@@ -588,40 +612,120 @@ export function EjecutarSesion({
         </div>
       )}
 
-      {/* Lo que se hizo. Cada ejercicio se marca solo. */}
-      <div style={card}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-          <div style={{ fontSize: 12, fontWeight: 800 }}>Qué se hizo</div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: hechos.size === prescritos.length ? GN : AM }}>
-            {hechos.size} de {prescritos.length}
+      {/* ─── LA SESIÓN, BLOQUE POR BLOQUE (10/12/2026) ────────────────────
+          Manu: "La generación de sesiones de ejercicios vagos y sueltos.
+          Necesito que haga una sesión detallada (…) con cada etapa de la
+          misma, ejercicios y series/reps/tiempos."
+
+          LO QUE HABÍA ACÁ: una lista plana. Los ejercicios del catálogo, uno
+          abajo del otro, todos con la misma dosis —la de la fase—, incluida
+          la crioterapia. Sin preparación del tejido, sin terapia manual, sin
+          IASTM, sin estiramientos asistidos y sin relajación: cuatro de los
+          cinco bloques que Manu nombró no existían en el sistema.
+
+          AHORA: los bloques en orden clínico, cada uno con SU dosis, y cada
+          item marcable por separado. Un bloque que no corresponde a la fase
+          —la carga en protección— no aparece. Uno que corresponde y está
+          vacío dice por qué. */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ fontSize: 12, fontWeight: 800 }}>
+          La sesión, paso por paso
+          {detallada && (
+            <span style={{ fontSize: 10, color: GM, fontWeight: 600 }}>
+              {' '}· {detallada.minutos.min}–{detallada.minutos.max} min estimados
+            </span>
+          )}
+        </div>
+        <div style={{ fontSize: 11, fontWeight: 700, color: hechos.size === totalItems ? GN : AM }}>
+          {hechos.size} de {totalItems} hechos
+        </div>
+      </div>
+
+      {!detallada && (
+        <div style={{ ...card, borderStyle: 'dashed' }}>
+          <div style={{ fontSize: 11, color: AM, lineHeight: 1.5 }}>
+            No se pudo armar la sesión detallada: falta la región o la fase del
+            plan. Se puede registrar igual — queda la fecha y el dolor — pero los
+            bloques salen del plan.
           </div>
         </div>
-        {prescritos.length === 0 && (
-          <div style={{ fontSize: 11, color: AM, lineHeight: 1.5 }}>
-            Esta sesión no tiene ejercicios cargados. Se puede registrar igual —
-            queda la fecha y el dolor —, pero los ejercicios se cargan en el plan.
-          </div>
-        )}
-        {prescritos.map(e => {
-          const marcado = hechos.has(e.id);
-          return (
-            <div key={e.id} onClick={() => toggle(e.id)}
-              style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer',
-                padding: '8px 10px', borderRadius: 7, marginBottom: 5,
-                background: marcado ? '#ECFDF5' : BG,
-                border: `1px solid ${marcado ? GN : GL}` }}>
-              <span style={{ fontSize: 14, color: marcado ? GN : GM, flexShrink: 0, lineHeight: 1.2 }}>
-                {marcado ? '☑' : '☐'}
-              </span>
+      )}
+
+      {detallada?.bloques.map(b => (
+        <div key={b.id} style={{ ...card, padding: 0, overflow: 'hidden',
+          borderLeft: `4px solid ${b.items.length ? TL : GL}` }}>
+
+          {/* La cabecera del bloque: qué es, para qué, y SU dosis. */}
+          <div style={{ background: BG, padding: '9px 12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: marcado ? '#065F46' : GD }}>{e.nombre}</div>
-                {e.param && <div style={{ fontSize: 10, color: NV, marginTop: 2 }}>{e.param}</div>}
-                {e.notas && <div style={{ fontSize: 10, color: GM, marginTop: 2 }}>{e.notas}</div>}
+                <div style={{ fontSize: 12, fontWeight: 800, color: NV }}>
+                  {b.n}. {b.nombre}
+                </div>
+                <div style={{ fontSize: 10, color: GD, marginTop: 2, lineHeight: 1.45 }}>{b.objetivo}</div>
               </div>
+              {b.dosisEnPalabras && (
+                <div style={{ textAlign: 'right', flexShrink: 0, maxWidth: 230 }}>
+                  <div style={lbl}>Dosis de este bloque</div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: NV }}>{b.dosisEnPalabras}</div>
+                  {b.dosis?.intensidad && (
+                    <div style={{ fontSize: 9, color: GM, lineHeight: 1.4 }}>{b.dosis.intensidad}</div>
+                  )}
+                </div>
+              )}
             </div>
-          );
-        })}
-      </div>
+            {/* La advertencia del bloque: lo que el fisio tiene que tener en
+                la cabeza mientras lo hace. */}
+            {b.dosis?.nota && (
+              <div style={{ fontSize: 10, color: MO, marginTop: 6, lineHeight: 1.45 }}>{b.dosis.nota}</div>
+            )}
+          </div>
+
+          <div style={{ padding: '8px 12px 10px' }}>
+            {b.vacioPorque && (
+              <div style={{ fontSize: 10, color: AM, lineHeight: 1.5 }}>{b.vacioPorque}</div>
+            )}
+            {b.items.map(it => {
+              const marcado = hechos.has(it.id);
+              return (
+                <div key={it.id} onClick={() => toggle(it.id)}
+                  style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer',
+                    padding: '7px 9px', borderRadius: 7, marginBottom: 4,
+                    background: marcado ? '#ECFDF5' : WH,
+                    border: `1px solid ${marcado ? GN : GL}` }}>
+                  <span style={{ fontSize: 14, color: marcado ? GN : GM, flexShrink: 0, lineHeight: 1.2 }}>
+                    {marcado ? '☑' : '☐'}
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: marcado ? '#065F46' : GD }}>
+                      {it.nombre}
+                      {it.origen === 'iastm' && <span style={{ ...tag(MO), marginLeft: 6, fontSize: 9 }}>IASTM</span>}
+                    </div>
+                    {/* CÓMO se aplica. Es la diferencia entre un nombre suelto
+                        y una indicación: "Liberación de infraespinoso" no dice
+                        nada; con el cómo, lo puede hacer otro. */}
+                    {it.como && <div style={{ fontSize: 10, color: GD, marginTop: 2, lineHeight: 1.45 }}>{it.como}</div>}
+                    {it.estructura && <div style={{ fontSize: 9, color: GM, marginTop: 2 }}>Sobre: {it.estructura}</div>}
+                    {it.detalle && <div style={{ fontSize: 10, color: NV, marginTop: 2 }}>{it.detalle}</div>}
+                    {it.clasificado === false && (
+                      <div style={{ fontSize: 9, color: AM, marginTop: 2 }}>
+                        Ningún criterio reconoció este ejercicio: quedó en carga por defecto. Revisalo.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      {detallada?.avisos.map((a, i) => (
+        <div key={i} style={{ fontSize: 10, color: '#92400E', background: '#FEF3C7',
+          border: '1px solid #FDE68A', borderRadius: 6, padding: '6px 9px',
+          marginBottom: 8, lineHeight: 1.45 }}>{a}</div>
+      ))}
 
       {/* Cuándo se dio y cómo respondió. */}
       <div style={card}>
