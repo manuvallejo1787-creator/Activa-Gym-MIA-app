@@ -43,6 +43,11 @@ import { DOSIS_FASE } from "./planClinicoMotor.js";
 // uno. Sin esto devolvía una lista plana de ejercicios, que es de lo que se
 // quejó Manu.
 import { BLOQUES, BLOQUE, catalogoParaPrompt, tecnicaPorId, bloqueDeEjercicio } from "./bloquesSesion.js";
+// EL PROTOCOLO MANDA EL ESQUELETO (11/12/2026). Manu lo eligió así: fases,
+// duraciones, criterios de pase y qué bloques van los pone el protocolo; el
+// razonador elige el contenido adentro y, si quiere apartarse, lo justifica y
+// queda anotado.
+import { protocoloPara, esqueletoDe, desviosDelProtocolo } from "./protocolos.js";
 
 // Las fases clínicas de rehabilitación. NO son las del Método Activa Integra.
 // Manu fue explícito: "criterios de avance de fases (no del método activa
@@ -196,6 +201,49 @@ ${'='.repeat(70)}
 ${tablaRegiones(porRegion)}
 ${'='.repeat(70)}
 
+${(() => {
+  // ─── EL PROTOCOLO DEL CENTRO (11/12/2026) ──────────────────────────────
+  // Manu eligió que el protocolo mande el ESQUELETO: fases, duraciones,
+  // criterios de pase y qué bloques van. El razonador elige el contenido
+  // adentro y, si se aparta, lo justifica y queda anotado.
+  const conProtocolo = (porRegion || []).map(r => {
+    const { protocolo, motivo } = protocoloPara(r.region, r.tejido);
+    if (!protocolo) {
+      return `REGIÓN ${String(r.region).toUpperCase()}: SIN PROTOCOLO CARGADO.\n${motivo}\nArmá vos las fases, y explicá por qué cada una dura lo que dura.`;
+    }
+    const e = esqueletoDe(protocolo);
+    return `REGIÓN ${String(r.region).toUpperCase()} — PROTOCOLO: ${e.nombre}
+Duración total del programa: ${e.duracionTotal} semanas · ${e.duracionEvidencia.nivel.label}
+Primera línea según la evidencia: ${e.primeraLinea}
+${e.fases.map(f => `  · ${f.label} — ${f.semanas} semanas (ORIENTATIVAS) — ${f.objetivo}
+      criterios de pase: ${f.criterios.map(c => `${c.que} ${c.operador} ${c.umbral} [${c.evidenciaEtiqueta.nivel.label}]`).join(' · ')}`).join('\n')}
+OJO: ${e.ojo}`;
+  }).join('\n\n');
+
+  return `${'='.repeat(70)}
+EL PROTOCOLO DEL CENTRO — ESTE ES EL ESQUELETO QUE TENÉS QUE DESARROLLAR
+${'='.repeat(70)}
+${conProtocolo}
+
+CÓMO SE USA
+Las semanas de cada fase son ORIENTATIVAS: sirven para presupuestar sesiones.
+La fase NO se cierra porque pasaron las semanas, se cierra cuando se cumplen
+sus criterios medidos. Ningún ensayo prueba cuánto dura cada fase; lo que los
+ensayos prueban son programas completos. Por eso la duración total puede
+tener respaldo y el reparto entre fases es criterio clínico, siempre.
+
+PODÉS APARTARTE DEL PROTOCOLO, PERO TENÉS QUE DECIR POR QUÉ.
+· Cambiás la duración de una fase → "porque_cambia_la_duracion".
+· Cambiás o sacás criterios de pase → "porque_cambian_los_criterios".
+· Agregás o sacás una fase → "porque".
+Un desvío justificado se acepta y queda registrado con el plan. Uno sin
+justificar le aparece al fisioterapeuta marcado como tal.
+QUITAR CRITERIOS DE PASE ES EL DESVÍO MÁS PELIGROSO: deja la fase
+cerrándose por calendario, y eso le da el alta a un tejido que no está listo.
+${'='.repeat(70)}
+`;
+})()}
+
 Cada región tiene SU tejido, SU tiempo de evolución y SU estrategia. Un mismo
 paciente puede estar en protección de una región y en carga progresiva de otra
 al mismo tiempo: eso no es un error, es lo que pasa en la camilla.
@@ -281,7 +329,9 @@ Respondé ÚNICAMENTE con este JSON:
             "fase": una de: ${ORDEN_ESTRATEGIA.map(k => `"${k}"`).join(' | ')},
             "objetivo": "una línea, medible, como se la decís al paciente",
             "semanas_estimadas": número,
-            "no_hacer": ["las contraindicaciones de ESTE caso en ESTA fase, no las generales"],
+            "porque_cambia_la_duracion": "SÓLO si te apartás de las semanas del protocolo: por qué, 1 línea",
+          "porque_cambian_los_criterios": "SÓLO si cambiás o sacás criterios de pase del protocolo: por qué, 1 línea",
+          "no_hacer": ["las contraindicaciones de ESTE caso en ESTA fase, no las generales"],
             "criterios": [
               {
                 "eje": uno de: ${ejes},
@@ -426,12 +476,38 @@ const OPERADORES_VALIDOS = ['>=', '<=', '==', 'negativo', 'positivo'];
 // apagan el botón.
 export function validarPropuesta(salida, porRegion = []) {
   const bloqueantes = [], problemas = [], avisos = [], criterios = [];
+  // Los desvíos respecto del protocolo. NO bloquean: se exponen. Un protocolo
+  // que no se puede discutir deja de ser protocolo y pasa a ser una jaula.
+  // Pero uno sin justificar tiene que verse, porque el desvío más peligroso
+  // es quitar criterios de pase: deja la fase cerrándose por calendario.
+  const desvios = [];
   const prop = salida?.propuesta_plan;
 
   if (!prop || !Array.isArray(prop.regiones) || !prop.regiones.length) {
     return { ok: false, aplicable: false,
              bloqueantes: ['El análisis no trajo propuesta de plan.'],
-             problemas: ['El análisis no trajo propuesta de plan.'], avisos, criterios };
+             problemas: ['El análisis no trajo propuesta de plan.'], avisos, criterios, desvios: [] };
+  }
+
+  // Un desvío por región, contra el protocolo que le corresponde.
+  for (const r of porRegion) {
+    const { protocolo } = protocoloPara(r.region, r.tejido);
+    if (!protocolo) continue;
+    const dePropuesta = (prop.regiones || []).find(x => x.region === r.region);
+    if (!dePropuesta) continue;
+    const d = desviosDelProtocolo(esqueletoDe(protocolo), dePropuesta);
+    for (const x of d.desvios) {
+      desvios.push({ ...x, region: r.region, protocolo: protocolo.id, protocoloNombre: protocolo.nombre });
+    }
+    // LOS DESVÍOS NO SON "PROBLEMAS" (corregido el 11/12/2026)
+    // Al principio los metí en la lista de problemas y mis propios arneses lo
+    // frenaron: una propuesta legítima quedaba marcada como defectuosa por
+    // apartarse de una plantilla. Son cosas distintas.
+    //   · `problemas` = algo está mal EN LA PROPUESTA.
+    //   · `desvios`   = la propuesta difiere del protocolo del centro.
+    // Manu pidió que el desvío se justifique y quede anotado, no que bloquee.
+    // Tienen su propio canal, y la pantalla les da su propia sección: eso los
+    // hace MÁS visibles que ser el séptimo ítem de una lista de problemas.
   }
 
   const esperadas = porRegion.map(r => r.region);
@@ -536,6 +612,11 @@ export function validarPropuesta(salida, porRegion = []) {
     // problemas, siempre que exista algo que crear.
     aplicable: bloqueantes.length === 0 && criterios.length > 0,
     bloqueantes, problemas, avisos, criterios,
+    // Los desvíos respecto del protocolo, para que la pantalla los muestre y
+    // para que queden guardados con el plan. Un desvío sin justificar no
+    // impide crear el plan: impide que pase desapercibido.
+    desvios,
+    desviosSinJustificar: desvios.filter(d => !d.justificado).length,
   };
 }
 
@@ -770,6 +851,14 @@ export function planDesdePropuesta({
     // van los huecos: si se aplicó con problemas, queda escrito cuáles, para
     // que nadie descubra dentro de tres semanas que faltaba un criterio.
     propuesta_ia: {
+      // EL PROTOCOLO Y SUS DESVÍOS, GUARDADOS CON EL PLAN (11/12/2026)
+      // Sin esto, dentro de tres meses nadie sabe si el plan siguió el
+      // protocolo del centro o se apartó, ni por qué. Es lo que convierte
+      // "confío en quien lo armó" en "está escrito".
+      // Van DENTRO de propuesta_ia, que ya es una columna jsonb: una columna
+      // nueva habría hecho fallar la fila entera, que es el error que este
+      // sistema ya se comió dos veces. El arnés de forma del plan lo frenó.
+      protocolo_desvios: validacion?.desvios || [],
       analisis, generado: new Date().toISOString(),
       huecos: validacion?.problemas?.length ? validacion.problemas : null,
     },
@@ -979,6 +1068,8 @@ Respondé ÚNICAMENTE con este JSON:
               ]
             }
           ],
+          "porque_cambia_la_duracion": "SÓLO si te apartás de las semanas del protocolo: por qué, en 1 línea",
+          "porque_cambian_los_criterios": "SÓLO si cambiás o sacás criterios de pase: por qué, en 1 línea",
           "tecnicas": [
             {
               "bloque": "preparacion" | "estiramientos" | "relajacion",

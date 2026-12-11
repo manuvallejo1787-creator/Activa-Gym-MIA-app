@@ -132,6 +132,40 @@ export const FUENTES = {
     dice: 'Post-LCA: índices de simetría >90% en fuerza y saltos, y retorno a partir de los 9 meses. Cada mes de espera hasta los 9 redujo la relesión un 51%.',
     ojo: 'Cohorte, n=106. Revisiones posteriores muestran que aprobar la batería no predice la relesión de forma consistente, y el índice de simetría sobrestima la función porque el lado sano también se desacondiciona.',
   },
+  holmgren_2012: {
+    nivel: 'ECA', verificado: true,
+    cita: 'Holmgren T, Björnsson Hallgren H, Öberg B, Adolfsson L, Johansson K. Effect of specific exercise strategy on need for surgery in patients with subacromial impingement syndrome: randomised controlled study. BMJ. 2012;344:e787.',
+    doi: '10.1136/bmj.e787', pmid: '22349588',
+    dice: 'n=102, 12 semanas. Ejercicio ESPECÍFICO —excéntrico de manguito más concéntrico-excéntrico de estabilizadores escapulares, con movilización manual— contra ejercicio inespecífico. 5 a 6 sesiones guiadas en 12 semanas, más ejercicio domiciliario 1 o 2 veces por día. Eligieron cirugía el 20% contra el 63%.',
+    ojo: 'El resumen no detalla las series ni las repeticiones ni el umbral de dolor del programa: esos números hay que sacarlos del texto completo antes de prescribirlos como "los del ensayo".',
+  },
+  lucado_2022: {
+    nivel: 'GPC', verificado: true,
+    cita: 'Lucado AM, Day JM, Vincent JI, MacDermid JC, Fedorczyk J, Grewal R, Martin RL. Lateral elbow pain and muscle function impairments. Clinical practice guideline. J Orthop Sports Phys Ther. 2022;52(12):CPG1-CPG111.',
+    doi: '10.2519/jospt.2022.0302', pmid: '36453071',
+    dice: 'Guía completa de epicondilalgia lateral: factores de riesgo, curso clínico, pronóstico, pruebas e intervenciones. Pese a describirse como autolimitada, la recurrencia alta y las bajas laborales prolongadas justifican tratar.',
+  },
+  willy_2019: {
+    nivel: 'GPC', verificado: true,
+    cita: 'Willy RW, Hoglund LT, Barton CJ, et al. Patellofemoral pain. Clinical practice guideline. J Orthop Sports Phys Ther. 2019;49(9):CPG1-CPG95.',
+    doi: '10.2519/jospt.2019.0302', pmid: '31475628',
+    dice: 'Guía de dolor patelofemoral. El ejercicio combinado de cadera Y rodilla tiene grado A, por encima del trabajo de rodilla sola; ortesis y vendaje sólo a corto plazo.',
+  },
+  vuurberg_2018: {
+    nivel: 'GPC', verificado: true,
+    cita: 'Vuurberg G, Hoorntje A, Wink LM, et al. Diagnosis, treatment and prevention of ankle sprains: update of an evidence-based clinical guideline. Br J Sports Med. 2018;52(15):956.',
+    doi: '10.1136/bjsports-2017-098106', pmid: '29514819',
+    dice: 'Esguince lateral: la gravedad del ligamento se evalúa mejor con examen físico DIFERIDO, a los 4-5 días del trauma. El paciente se beneficia más de vendaje o tobillera COMBINADOS con un programa de ejercicio. Los programas supervisados de ejercicio se prefieren a las modalidades pasivas. La tobillera previene recidivas. La cirugía se reserva para los que no responden al ejercicio.',
+    ojo: 'Cuidado con los antiinflamatorios: bajan dolor e hinchazón pero pueden SUPRIMIR el proceso natural de reparación.',
+  },
+  bleakley_2010: {
+    nivel: 'ECA', verificado: true,
+    cita: 'Bleakley CM, O\'Connor SR, Tully MA, et al. Effect of accelerated rehabilitation on function after ankle sprain: randomised controlled trial. BMJ. 2010;340:c1964.',
+    doi: '10.1136/bmj.c1964', pmid: '20457737',
+    dice: 'n=101, esguinces grado 1 y 2. El ejercicio terapéutico precoz en la PRIMERA SEMANA mejoró la función frente al protocolo clásico de reposo, hielo, compresión y elevación. Sin diferencias en dolor ni hinchazón, y sin más relesiones (4% en los dos grupos).',
+    ojo: 'La ventaja se vio en las semanas 1 y 2, no después. El dolor y la hinchazón no mejoraron: lo que mejoró fue la función y la actividad.',
+  },
+
   // ── De la investigación, con DOI, sin verificar una por una ────────────
   nazari_2019: {
     nivel: 'RS_MA', verificado: false,

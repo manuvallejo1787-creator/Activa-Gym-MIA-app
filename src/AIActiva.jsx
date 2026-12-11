@@ -1182,6 +1182,36 @@ export function AIRazonadorEvaluacion({ evaluacion, paciente, resumenDeterminist
                 El plan se crea sin esa parte y queda anotada. Mejor un plan con un hueco señalado que ningún plan.
               </div>
             </div>)}
+          {/* ─── EN QUÉ SE APARTA DEL PROTOCOLO (11/12/2026) ─────────────
+              Manu eligió que el protocolo mande el esqueleto y que el
+              razonador pueda apartarse "justificándolo y quedando anotado".
+              Esta sección es ese "anotado". NO bloquea: un protocolo que no
+              se puede discutir deja de ser protocolo y pasa a ser una jaula.
+              Pero el desvío sin justificar tiene que saltar a la vista, y el
+              más peligroso es quitar criterios de pase: deja la fase
+              cerrándose por calendario, y eso le da el alta a un tejido que
+              no está listo. */}
+          {validacion?.desvios?.length > 0 && (
+            <div style={{...C.caja,
+              background: validacion.desviosSinJustificar ? '#FFFBEB' : '#F8FAFC',
+              borderColor: validacion.desviosSinJustificar ? '#FCD34D' : '#CBD5E1'}}>
+              <div style={{...C.h, color: validacion.desviosSinJustificar ? '#92400E' : '#475569'}}>
+                En qué se aparta del protocolo del centro
+                {validacion.desviosSinJustificar > 0 && ` · ${validacion.desviosSinJustificar} sin justificar`}
+              </div>
+              {validacion.desvios.map((d,i)=>(
+                <div key={i} style={{...C.p, color: d.justificado ? '#475569' : '#92400E', marginBottom:4}}>
+                  • {d.que}
+                  {d.justificado
+                    ? <span style={{fontStyle:'italic'}}> Justificado: “{d.porQue}”</span>
+                    : <span style={{fontWeight:700}}> — sin justificar.</span>}
+                </div>))}
+              <div style={{...C.p, color:'#475569', marginTop:5, fontStyle:'italic'}}>
+                {validacion.desviosSinJustificar
+                  ? 'Apartarse está permitido: lo que no está bien es que nadie sepa por qué. Revisalo antes de aplicar, o ajustá el plan a mano después.'
+                  : 'Todos los desvíos quedan justificados y se guardan con el plan.'}
+              </div>
+            </div>)}
           {validacion?.avisos?.length > 0 && (
             <div style={{...C.caja, background:'#FFFBEB', borderColor:'#FCD34D'}}>
               <div style={{...C.h, color:'#92400E'}}>Para mirar</div>
