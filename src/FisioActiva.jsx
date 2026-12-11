@@ -8,6 +8,8 @@ import DateInput from "./DateInput.jsx";
 import { useFisioPacientes, useSesionesClinicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId, useIncidencias} from "./db.js";
 import PlanClinico from "./PlanClinico.jsx";
 import { HistorialTratamientos, TratamientoAbierto, EjecutarSesion } from "./Tratamiento.jsx";
+import { Cuestionario } from "./Cuestionario.jsx";
+import { cuestionariosDe, puntuar } from "./cuestionarios.js";
 import { prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
 import { normalizarEstrategia } from "./fases.js";
 import { RANGOS_LESION, resolverRegion } from "./evaluacion.js";
@@ -55,13 +57,19 @@ const FUERZA_GRUPOS={
 };
 
 // ─── ESCALAS CLÍNICAS ─────────────────────────────────────────────────────
+// ─── ESCALAS CLÍNICAS ─────────────────────────────────────────────────────
+// Acá quedan sólo EVA y DN4, que se cargan como un número o cuatro preguntas
+// sueltas dentro de la evaluación.
+// Las otras cuatro —ODI, QuickDASH, KOOS-12 y LEFS— se MUDARON a
+// cuestionarios.js el 10/12/2026, con sus preguntas, su escala de respuesta,
+// su fórmula oficial y su umbral de cambio clínico. Acá vivían como un
+// párrafo de texto al lado de un campo numérico vacío: la ficha del DASH
+// describía los 30 ítems de la versión completa y no había un solo ítem
+// cargable. Dejar el texto duplicado en dos lugares es cómo se termina
+// mostrando "30 ítems" sobre un cuestionario de 11.
 const ESCALAS_INFO={
   eva:{nombre:'EVA — Escala Visual Analógica',objetivo:'Cuantificar la intensidad subjetiva del dolor.',instruccion:'Pedirle al paciente que puntúe su dolor del 0 al 10. 0 = sin dolor. 10 = peor dolor imaginable. Realizarla al inicio, en reposo y con movimiento.',interpretacion:'0–2: Leve  |  3–5: Moderado  |  6–8: Intenso  |  9–10: Insoportable',referencia:'Gift AG. Vis Analogue Scales. Nursing Research. 1989.',tiempo:'< 1 min'},
   dn4:{nombre:'DN4 — Douleur Neuropathique 4',objetivo:'Detectar componente neuropático. Score ≥4/10 = probable neuropático.',instruccion:'Preguntas 1-2: entrevista al paciente. Preguntas 3-4: exploración clínica (alodinia, hipoestesia, hiperalgesia).',interpretacion:'< 4: Dolor nociceptivo  |  ≥ 4: Probable componente neuropático',referencia:'Bouhassira D et al. Pain. 2005.',tiempo:'2–3 min'},
-  odi:{nombre:'ODI — Oswestry Disability Index',objetivo:'Discapacidad funcional en lumbalgia. 10 secciones × 5 pts → %.',instruccion:'Paciente elige UNA opción por sección: Dolor, Cuidado personal, Levantar, Caminar, Sentado, De pie, Dormir, Vida sexual, Social, Viajar.',interpretacion:'0–20%: Mínima  |  21–40%: Moderada  |  41–60%: Severa  |  61–80%: Muy severa  |  81–100%: Postrado',referencia:'Fairbank JC, Pynsent PB. Spine. 2000.',tiempo:'5 min'},
-  dash:{nombre:'DASH — Disabilities of Arm, Shoulder and Hand',objetivo:'Función del miembro superior. 30 ítems, 0–100. Menor = mejor.',instruccion:'Paciente califica dificultad en actividades del miembro superior (última semana). 1=Sin dificultad → 5=Incapaz.',interpretacion:'0–20: Casi normal  |  21–40: Leve  |  41–60: Moderada  |  >60: Severa. MCID=10.',referencia:'Hudak PL et al. Am J Occup Ther. 1996.',tiempo:'5–7 min'},
-  koos:{nombre:'KOOS — Knee Injury and Osteoarthritis Outcome Score',objetivo:'Síntomas, dolor y función en rodilla. 5 subescalas 0–100. Mayor = mejor.',instruccion:'42 ítems en 5 subescalas. Paciente responde sobre la última semana.',interpretacion:'< 50: Comprometido  |  50–75: Moderado  |  > 75: Buena función. MCID=8–10.',referencia:'Roos EM et al. J Orthop Sports Phys Ther. 1998.',tiempo:'7–10 min'},
-  lefs:{nombre:'LEFS — Lower Extremity Functional Scale',objetivo:'Función miembro inferior. 20 ítems × 4 = máx 80.',instruccion:'Paciente califica dificultad de 20 actividades. 0=Incapaz → 4=Sin dificultad.',interpretacion:'> 60: Mínima discapacidad  |  40–60: Moderada  |  < 40: Severa. MCID=9.',referencia:'Binkley JM et al. Phys Ther. 1999.',tiempo:'5 min'},
 };
 
 // ─── FMS ──────────────────────────────────────────────────────────────────
@@ -1022,47 +1030,61 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
           </div>
         );
         case 4: return(
+          // ── LAS ESCALAS, RECONSTRUIDAS (10/12/2026) ──────────────────────
+          // LO QUE HABÍA: el ODI estaba bien —10 secciones y porcentaje
+          // automático— y las otras tres eran UN campo numérico cada una, con
+          // el placeholder "Puntaje calculado". El fisio tenía que conseguir
+          // el cuestionario en papel, pasarlo, sumar, aplicar la fórmula a
+          // mano y tipear el resultado. Y tobillo y cadera no ofrecían
+          // ninguna escala: el LEFS no aparecía en ninguna región.
+          //
+          // AHORA: las preguntas están, la cuenta es sola, y las versiones
+          // son las reducidas donde existen —QuickDASH de 11 ítems en lugar
+          // del DASH de 30, KOOS-12 en lugar del KOOS de 42—. El LEFS NO
+          // tiene versión reducida validada: son 20 ítems y ya es la corta.
+          //
+          // Las respuestas se guardan en `ev.cuestionarios`, que va a la
+          // columna `data` de la evaluación: no hizo falta tocar la base.
           <div>
-            <div style={{background:'#EFF6FF',border:'1px solid #93C5FD',borderRadius:8,padding:'10px 12px',marginBottom:12,fontSize:11}}>📊 Escalas seleccionadas según la región del paciente.</div>
-            {(ev.region==='lumbar'||ev.region==='columna')&&(
-              <div style={{...fs.card,borderLeft:`4px solid ${NV}`}}>
-                <div style={{fontSize:13,fontWeight:700,marginBottom:4}}>{ESCALAS_INFO.odi.nombre}</div>
-                <div style={{fontSize:11,color:GD,background:BG,padding:'8px',borderRadius:6,marginBottom:10,lineHeight:1.6}}><strong>Objetivo:</strong> {ESCALAS_INFO.odi.objetivo}<br/><strong>Interpretación:</strong> {ESCALAS_INFO.odi.interpretacion}</div>
-                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}}>
-                  {['Dolor','Cuidado personal','Levantar objetos','Caminar','Sentado','De pie','Dormir','Vida sexual','Vida social','Viajar'].map((item,i)=>(
-                    <div key={i}><span style={fs.lbl}>S{i+1}. {item}</span><select value={ev.odi[i]} onChange={e=>{const arr=[...ev.odi];arr[i]=Number(e.target.value);set('odi',arr);}} style={{...fs.sel,width:'100%'}}>{[0,1,2,3,4,5].map(v=><option key={v} value={v}>{v}</option>)}</select></div>
-                  ))}
+            {(() => {
+              const escalas = cuestionariosDe(ev.region);
+              if (!escalas.length) return (
+                <div style={{...fs.card,borderStyle:'dashed',textAlign:'center',padding:24}}>
+                  <div style={{fontSize:12,fontWeight:700,color:GD}}>No hay escala validada para esta región</div>
+                  <div style={{fontSize:11,color:GM,marginTop:6,lineHeight:1.5}}>
+                    Las escalas de este paso son específicas: QuickDASH para miembro
+                    superior, KOOS-12 y LEFS para miembro inferior, ODI para lumbar.
+                    Para esta región se evalúa con el resto de la evaluación.
+                  </div>
                 </div>
-                {(()=>{const t=ev.odi.reduce((s,v)=>s+v,0);const p=Math.round((t/50)*100);const c=p<=20?GN:p<=40?AM:RJ;return<div style={{marginTop:8,padding:'8px',borderRadius:6,background:BG,display:'flex',gap:12,alignItems:'center'}}><div style={{fontSize:18,fontWeight:800,color:c}}>{p}%</div><div style={{fontSize:11,color:GD}}>{p<=20?'Discapacidad mínima':p<=40?'Moderada':p<=60?'Severa':'Muy severa'}</div></div>})()}
-              </div>
-            )}
-            {(['hombro','codo','muneca','esc'].includes(ev.region))&&(
-              <div style={{...fs.card,borderLeft:`4px solid ${CR}`}}>
-                <div style={{fontSize:13,fontWeight:700,marginBottom:4}}>{ESCALAS_INFO.dash.nombre}</div>
-                <div style={{fontSize:11,color:GD,background:BG,padding:'8px',borderRadius:6,marginBottom:10}}><strong>Objetivo:</strong> {ESCALAS_INFO.dash.objetivo}<br/><strong>Interpretación:</strong> {ESCALAS_INFO.dash.interpretacion}</div>
-                <div><span style={fs.lbl}>Score DASH (0–100)</span><input type="number" min="0" max="100" value={ev.dash_score||''} onChange={e=>set('dash_score',e.target.value)} style={fs.inp} placeholder="Puntaje calculado"/></div>
-                {ev.dash_score&&<div style={{marginTop:6,padding:'6px 10px',borderRadius:6,background:BG,fontSize:11,fontWeight:700,color:parseFloat(ev.dash_score)<=20?GN:parseFloat(ev.dash_score)<=40?AM:RJ}}>{parseFloat(ev.dash_score)<=20?'Casi normal':parseFloat(ev.dash_score)<=40?'Leve':parseFloat(ev.dash_score)<=60?'Moderada':'Severa'}</div>}
-              </div>
-            )}
-            {ev.region==='rodilla'&&(
-              <div style={{...fs.card,borderLeft:`4px solid ${TL}`}}>
-                <div style={{fontSize:13,fontWeight:700,marginBottom:4}}>{ESCALAS_INFO.koos.nombre}</div>
-                <div style={{fontSize:11,color:GD,background:BG,padding:'8px',borderRadius:6,marginBottom:10}}><strong>Interpretación:</strong> {ESCALAS_INFO.koos.interpretacion}</div>
-                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
-                  {[['koos_sintomas','Síntomas (0-100)'],['koos_dolor','Dolor (0-100)'],['koos_avd','Función AVD (0-100)'],['koos_sport','Deporte (0-100)'],['koos_qol','Calidad vida (0-100)']].map(([k,lbl])=>(
-                    <div key={k}><span style={fs.lbl}>{lbl}</span><input type="number" min="0" max="100" value={ev[k]||''} onChange={e=>set(k,e.target.value)} style={fs.inp}/></div>
+              );
+              // La toma anterior del MISMO paciente, para comparar contra el
+              // umbral del instrumento. Es la diferencia entre un número y una
+              // decisión: sin esto, "bajó 4 puntos" se lee como mejoría.
+              const previas = (currentPac?.evaluaciones||[]).filter(e=>e.id!==ev.id);
+              const anterior = previas.length ? previas[previas.length-1] : null;
+              return (
+                <>
+                  <div style={{background:'#EFF6FF',border:'1px solid #93C5FD',borderRadius:8,padding:'10px 12px',marginBottom:12,fontSize:11,lineHeight:1.5}}>
+                    {escalas.length === 1 ? 'La escala que corresponde' : `Las ${escalas.length} escalas que corresponden`} a {REGIONES_LIST.find(r=>r.k===ev.region)?.label||ev.region}.
+                    El puntaje se calcula solo. Si faltan respuestas no se muestra un puntaje
+                    parcial: se dice cuántas faltan.
+                  </div>
+                  {escalas.map(esc=>(
+                    <Limite key={esc.clave} nombre={esc.nombre}
+                      quePasa="El resto de la evaluación sigue cargada.">
+                      <Cuestionario clave={esc.clave}
+                        respuestas={ev.cuestionarios?.[esc.clave]||{}}
+                        tomaAnterior={anterior?.cuestionarios?.[esc.clave]||null}
+                        onCambio={(idItem,valor)=>set('cuestionarios',{
+                          ...(ev.cuestionarios||{}),
+                          [esc.clave]:{...(ev.cuestionarios?.[esc.clave]||{}),[idItem]:valor},
+                        })} />
+                    </Limite>
                   ))}
-                </div>
-              </div>
-            )}
-            {(['cadera','rodilla','tobillo'].includes(ev.region))&&(
-              <div style={{...fs.card,borderLeft:`4px solid ${AM}`}}>
-                <div style={{fontSize:13,fontWeight:700,marginBottom:4}}>{ESCALAS_INFO.lefs.nombre}</div>
-                <div style={{fontSize:11,color:GD,background:BG,padding:'8px',borderRadius:6,marginBottom:10}}><strong>Interpretación:</strong> {ESCALAS_INFO.lefs.interpretacion}</div>
-                <div><span style={fs.lbl}>Score LEFS (0–80)</span><input type="number" min="0" max="80" value={ev.lefs_score||''} onChange={e=>set('lefs_score',e.target.value)} style={fs.inp}/></div>
-                {ev.lefs_score&&<div style={{marginTop:6,padding:'6px 10px',borderRadius:6,background:BG,fontSize:11,fontWeight:700,color:parseFloat(ev.lefs_score)>60?GN:parseFloat(ev.lefs_score)>40?AM:RJ}}>{parseFloat(ev.lefs_score)>60?'Mínima discapacidad':parseFloat(ev.lefs_score)>40?'Moderada':'Severa'}</div>}
-              </div>
-            )}
+                </>
+              );
+            })()}
           </div>
         );
         case 5: return(
