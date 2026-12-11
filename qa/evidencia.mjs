@@ -123,8 +123,15 @@ console.log('\n5. Las fuentes, como fuentes');
     `al menos 9 verificadas una por una (hay ${Object.keys(FUENTES).length - pend.length})`);
   ok(enUnaLinea('silbernagel_2007').includes('Ensayo aleatorizado'),
     'y cada una se resume en una línea para la pantalla');
-  ok(enUnaLinea('koc_2023').includes('sin verificar'),
-    'con las no verificadas marcadas como tales');
+  // Esto NO controla cuáles están verificadas hoy —eso cambia a medida que las
+  // vamos chequeando— sino que el aviso aparezca cuando corresponde y no
+  // aparezca cuando no. Un identificador que nadie comprobó es un número sin
+  // fuente con mejor disfraz, y tiene que decirlo en la pantalla.
+  ok(pend.every(k => enUnaLinea(k).includes('sin verificar')),
+    `las ${pend.length} sin verificar se muestran marcadas como tales`);
+  ok(Object.keys(FUENTES).filter(k => !pend.includes(k))
+      .every(k => !enUnaLinea(k).includes('sin verificar')),
+    'y ninguna verificada arrastra el aviso de más');
 }
 
 console.log('\n6. La advertencia viaja con el número');

@@ -166,43 +166,67 @@ export const FUENTES = {
     ojo: 'La ventaja se vio en las semanas 1 y 2, no después. El dolor y la hinchazón no mejoraron: lo que mejoró fue la función y la actividad.',
   },
 
-  // ── De la investigación, con DOI, sin verificar una por una ────────────
+  // ── Verificadas en PubMed el 11/12/2026, una por una ──────────────────
   nazari_2019: {
-    nivel: 'RS_MA', verificado: false,
+    nivel: 'RS_MA', verificado: true,
     cita: 'Nazari G, Bobos P, MacDermid JC, Birmingham T. The effectiveness of instrument-assisted soft tissue mobilization in athletes, participants without extremity or spinal conditions, and individuals with upper extremity, lower extremity, and spinal conditions: a systematic review. Arch Phys Med Rehabil. 2019;100(9):1726-51.',
-    doi: '10.1016/j.apmr.2019.01.017',
-    dice: 'Concluye que la evidencia NO respalda el IASTM para mejorar dolor, función ni rango de movimiento.',
+    doi: '10.1016/j.apmr.2019.01.017', pmid: '30797743',
+    dice: 'Revisión sistemática de 9 ensayos. Concluye que la evidencia NO respalda el IASTM para mejorar dolor, función ni rango de movimiento. En 6 de los 9 ensayos no hubo diferencia clínicamente importante al agregarlo, y en 2 resultados la diferencia FAVORECIÓ al grupo sin IASTM.',
     ojo: 'Los meta-análisis se contradicen: uno de 2025 (BMC Musculoskelet Disord, DOI 10.1186/s12891-025-08492-4) da certeza moderada para dolor. No hay dosis estandarizada ni ensayos en tejido agudo.',
   },
   koc_2023: {
-    nivel: 'GPC', verificado: false,
+    nivel: 'GPC', verificado: true,
     cita: 'Koc TA Jr, Bise CG, Neville C, et al. Heel pain – plantar fasciitis: revision 2023. Clinical practice guideline. J Orthop Sports Phys Ther. 2023;53(12):CPG1-CPG39.',
-    doi: '10.2519/jospt.2023.0303',
+    doi: '10.2519/jospt.2023.0303', pmid: '38037331',
     dice: 'Fasciopatía plantar: terapia manual con grado A, siempre combinada con ejercicio. Estiramiento de fascia y de gemelo-sóleo para alivio de 1 semana a 4 meses.',
   },
   blanpied_2017: {
-    nivel: 'GPC', verificado: false,
+    nivel: 'GPC', verificado: true,
     cita: 'Blanpied PR, Gross AR, Elliott JM, et al. Neck pain: revision 2017. Clinical practice guideline. J Orthop Sports Phys Ther. 2017;47(7):A1-A83.',
-    doi: '10.2519/jospt.2017.0302',
+    doi: '10.2519/jospt.2017.0302', pmid: '28666405',
     dice: 'Cervicalgia: terapia manual combinada con ejercicio. En la cervicalgia crónica la guía NO la considera intervención aislada.',
   },
   jospt_aquiles_2024: {
-    nivel: 'GPC', verificado: false,
-    cita: 'Achilles pain, stiffness, and muscle power deficits: midportion Achilles tendinopathy. Revision 2024. Clinical practice guideline. J Orthop Sports Phys Ther.',
-    doi: '10.2519/jospt.2024.0302',
+    nivel: 'GPC', verificado: true,
+    cita: 'Chimenti RL, Neville C, Houck J, Cuddeford T, Carreira D, Martin RL. Achilles pain, stiffness, and muscle power deficits: midportion Achilles tendinopathy revision 2024. Clinical practice guideline. J Orthop Sports Phys Ther. 2024;54(12):CPG1-CPG32.',
+    doi: '10.2519/jospt.2024.0302', pmid: '39611662',
     dice: 'Ejercicio de carga del tendón como primera línea, sin imponer modalidad. El reposo completo NO está indicado; se sigue en actividad dentro de la tolerancia al dolor.',
   },
   kelley_2013: {
-    nivel: 'GPC', verificado: false,
+    nivel: 'GPC', verificado: true,
     cita: 'Kelley MJ, Shaffer MA, Kuhn JE, et al. Shoulder pain and mobility deficits: adhesive capsulitis. J Orthop Sports Phys Ther. 2013;43(5):A1-A31.',
     doi: '10.2519/jospt.2013.0302', pmid: '23636125',
     dice: 'Capsulitis adhesiva: movilización glenohumeral, y la intensidad del estiramiento se gradúa según la irritabilidad.',
   },
   diercks_2004: {
-    nivel: 'COH', verificado: false,
+    nivel: 'COH', verificado: true,
     cita: 'Diercks RL, Stevens M. Gentle thawing of the frozen shoulder: a prospective study of supervised neglect versus intensive physical therapy in seventy-seven patients with frozen shoulder syndrome followed up for two years. J Shoulder Elbow Surg. 2004;13(5):499-502.',
-    doi: '10.1016/j.jse.2004.03.002',
-    dice: 'En capsulitis, el ejercicio DENTRO del umbral de dolor dio 89% de buen resultado a 24 meses, contra 63% del estiramiento intenso más allá del dolor. El estiramiento agresivo en fase irritable es contraproducente.',
+    doi: '10.1016/j.jse.2004.03.002', pmid: '15383804',
+    dice: 'En capsulitis, el ejercicio DENTRO del umbral de dolor dio 89% de buen resultado (Constant >=80) a 24 meses, contra 63% del estiramiento pasivo intenso y la movilización manual. El estiramiento agresivo en fase irritable es contraproducente.',
+    ojo: 'Es un estudio prospectivo comparativo de 77 pacientes, NO aleatorizado: por eso queda en COH y no sube a ensayo. Que el resultado sea fuerte no cambia el nivel de la prueba.',
+  },
+
+  // ── Para muñeca y columna torácica, 11/12/2026 ─────────────────────────
+  erickson_2019: {
+    nivel: 'GPC', verificado: true,
+    cita: 'Erickson M, Lawrence M, Stegink Jansen CW, Coker D, Amadio P, Cleary C. Hand pain and sensory deficits: carpal tunnel syndrome. Clinical practice guideline. J Orthop Sports Phys Ther. 2019;49(5):CPG1-CPG85.',
+    doi: '10.2519/jospt.2019.0301', pmid: '31039690',
+    dice: 'Existe una guía de práctica clínica dedicada al túnel carpiano, de 85 páginas, que cubre diagnóstico, examen y tratamiento fisioterapéutico del cuadro.',
+    ojo: 'ACÁ SÓLO ESTÁ VERIFICADO QUE LA GUÍA EXISTE Y DE QUÉ TRATA. Las recomendaciones concretas y sus grados hay que leerlos del texto completo: no están en el resumen, así que ningún umbral de nuestro protocolo se apoya en ella todavía. Todos siguen en criterio del centro.',
+  },
+  cho_2017: {
+    nivel: 'ECA', verificado: true,
+    cita: 'Cho J, Lee E, Lee S. Upper thoracic spine mobilization and mobility exercise versus upper cervical spine mobilization and stabilization exercise in individuals with forward head posture: a randomized clinical trial. BMC Musculoskelet Disord. 2017;18(1):525.',
+    doi: '10.1186/s12891-017-1889-2', pmid: '29233164',
+    dice: 'Ensayo aleatorizado: movilizar la torácica alta más ejercicio de movilidad dio mejores resultados a 6 semanas en ángulo craneovertebral, extensión cervical, dolor e índice de discapacidad cervical que movilizar la cervical alta más estabilización.',
+    ojo: 'Son 32 participantes y el cuadro tratado es la postura adelantada de cabeza, NO el dolor torácico. Respalda movilizar la torácica para el cuello; no respalda ninguna duración ni ningún umbral para una dorsalgia.',
+  },
+  kostadinovic_2020: {
+    nivel: 'ECA', verificado: true,
+    cita: 'Kostadinović S, Milovanović N, Jovanović J, Tomašević-Todorović S. Efficacy of the lumbar stabilization and thoracic mobilization exercise program on pain intensity and functional disability reduction in chronic low back pain patients with lumbar radiculopathy: a randomized controlled trial. J Back Musculoskelet Rehabil. 2020;33(6):897-907.',
+    doi: '10.3233/BMR-201843', pmid: '32675390',
+    dice: 'Ensayo aleatorizado de 80 pacientes con lumbalgia crónica y radiculopatía: agregar movilización torácica a la estabilización lumbar redujo más el dolor y la discapacidad que la estabilización sola, a 4 y a 8 semanas.',
+    ojo: 'El cuadro tratado es la lumbalgia, no el dolor torácico. Lo que respalda es movilizar la torácica DENTRO de un programa lumbar de 8 semanas.',
   },
 };
 

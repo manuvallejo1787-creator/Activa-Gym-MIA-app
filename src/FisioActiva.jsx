@@ -5,12 +5,14 @@ import { FASES_METODO, generarCriteriosPersonalizados, checkCriteriosAvance, get
 import PoseROM from "./PoseROM.jsx";
 import { getPrintCSS } from "./printStyles.js";
 import DateInput from "./DateInput.jsx";
-import { useFisioPacientes, useSesionesClinicas,useTecnicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId, useIncidencias} from "./db.js";
+import { useFisioPacientes, useSesionesClinicas,useTecnicas,useProtocolos, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId, useIncidencias} from "./db.js";
 import PlanClinico from "./PlanClinico.jsx";
 import { HistorialTratamientos, TratamientoAbierto, EjecutarSesion } from "./Tratamiento.jsx";
 import { usarCatalogo } from "./bloquesSesion.js";
 import { Cuestionario } from "./Cuestionario.jsx";
 import BaseTecnicas, { catalogoDesdeFilas } from "./BaseTecnicas.jsx";
+import BaseProtocolos from "./BaseProtocolos.jsx";
+import { usarProtocolos } from "./protocolos.js";
 import { cuestionariosDe, puntuar } from "./cuestionarios.js";
 import { prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
 import { normalizarEstrategia } from "./fases.js";
@@ -340,6 +342,15 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   useEffect(()=>{
     usarCatalogo(origenTecnicas==='base'?catalogoDesdeFilas(tecnicasBase):null);
   },[tecnicasBase,origenTecnicas]);
+  // Lo mismo con los protocolos. El relevo se hace acá y en ningún otro lado:
+  // el razonador, el validador de desvíos y la pantalla tienen que estar
+  // mirando el MISMO protocolo, o un día el plan diría una cosa y el informe
+  // de desvíos otra.
+  const { protocolos: protocolosBase, origen: origenProtocolos, problema: problemaProtocolos,
+          saveProtocolo, sembrar: sembrarProtocolos } = useProtocolos();
+  useEffect(()=>{
+    usarProtocolos(origenProtocolos==='base'?protocolosBase:null);
+  },[protocolosBase,origenProtocolos]);
   // La última evaluación del paciente, que es de donde el razonador clínico
   // saca TODO lo que sabe del caso: las 62 pruebas con su sensibilidad y
   // especificidad, DN4, ROM contra normas, dinamometría, escalas, ocupación y
@@ -496,6 +507,10 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
             // asistidos y relajación. Hasta el 11/12 vivía en el código y Manu
             // no la podía tocar.
             {icon:'🖐️',label:'Base de técnicas',sub:'Terapia manual, IASTM, estiramientos y relajación',action:()=>setView('base-tecnicas'),color:'#7C3AED'},
+            // Los protocolos de rehab por región y tejido. Es el esqueleto que
+            // el razonador tiene que desarrollar, y lo que permite delegar: el
+            // criterio queda escrito, no en la cabeza de Manu.
+            {icon:'📐',label:'Base de protocolos',sub:'Fases, duración y criterios de pase por región y tejido',action:()=>setView('base-protocolos'),color:'#0A3D62'},
           ].map((c,i)=>(
             <div key={i} onClick={c.action} style={{...fs.card,cursor:'pointer',borderTop:`3px solid ${c.color}`,padding:'14px',textAlign:'center',marginBottom:0}}>
               <div style={{fontSize:26,marginBottom:6}}>{c.icon}</div>
@@ -2328,6 +2343,12 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
     'base-tecnicas':<Limite nombre="Base de técnicas" quePasa="El resto de la clínica sigue andando con el catálogo del código.">
       <BaseTecnicas tecnicas={tecnicasBase} origen={origenTecnicas} problema={problemaTecnicas}
         saveTecnica={saveTecnica} sembrar={sembrarTecnicas} fs={fs} />
+    </Limite>,
+    // Los protocolos de rehabilitación, editables. Mismo criterio que las
+    // técnicas: si esta pantalla falla, la clínica sigue con los del código.
+    'base-protocolos':<Limite nombre="Base de protocolos" quePasa="El resto de la clínica sigue andando con los protocolos del código.">
+      <BaseProtocolos protocolos={protocolosBase} origen={origenProtocolos} problema={problemaProtocolos}
+        saveProtocolo={saveProtocolo} sembrar={sembrarProtocolos} fs={fs} />
     </Limite>,
     dashboard:Dashboard(),pacientes:PacientesView(),'ver-paciente':VerPaciente(),'nueva-eval':NuevaEval(),'ver-eval':VerEval(),
     kpis:KPIs(),protocolos:Protocolos(),altas:AltasCli(),

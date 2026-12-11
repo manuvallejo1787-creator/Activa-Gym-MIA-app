@@ -119,9 +119,19 @@ console.log('\n5. Cuando no hay protocolo, se dice por qué');
   ok(/dejá que el razonador arme el plan sin protocolo/i.test(raro.motivo),
     '  y deja la salida de armar el plan sin protocolo, en lugar de bloquear');
 
-  const sinRegion = protocoloPara('muneca', 'Tendinitis de De Quervain');
-  ok(!sinRegion.protocolo && /Todavía no hay protocolos/i.test(sinRegion.motivo),
-    'una región sin protocolos lo dice, y aclara que el plan se arma igual');
+  // Se busca sola la región que todavía no tiene protocolo, en lugar de
+  // nombrar una: si mañana se cargan los de escápula, esta prueba no se queda
+  // afirmando algo que dejó de ser cierto —que fue lo que pasó con la muñeca
+  // cuando se cargaron sus tres protocolos el 11/12.
+  const REGIONES = ['cervical', 'hombro', 'esc', 'codo', 'muneca', 'columna', 'lumbar', 'cadera', 'rodilla', 'tobillo'];
+  const descubiertas = REGIONES.filter(r => !PROTOCOLOS.some(p => p.regiones.includes(r)));
+  if (descubiertas.length) {
+    const sinRegion = protocoloPara(descubiertas[0], 'cualquier tejido');
+    ok(!sinRegion.protocolo && /Todavía no hay protocolos/i.test(sinRegion.motivo),
+      `una región sin protocolos lo dice, y aclara que el plan se arma igual (falta: ${descubiertas.join(', ')})`);
+  } else {
+    ok(true, 'todas las regiones tienen al menos un protocolo cargado');
+  }
 
   // NUNCA un protocolo "parecido".
   ok(protocoloPara('hombro', 'Fractura de húmero').protocolo === null,

@@ -354,6 +354,35 @@ export const PROTOCOLOS = [
     ojo: 'El ensayo mostró mejor resultado a los 3 meses frente al estiramiento, pero SIN diferencia al año. El estiramiento de fascia y de gemelo-sóleo sirve para el alivio de corto plazo, de 1 semana a 4 meses. La isometría no tiene efecto analgésico en este cuadro.',
   },
 
+  // ── COLUMNA TORÁCICA ───────────────────────────────────────────────────
+  // El cuadro con menos respaldo de todo el archivo, y conviene decirlo
+  // adelante: los dos ensayos que respaldan movilizar la torácica la movilizan
+  // PARA EL CUELLO y PARA LA LUMBAR, no para la dorsalgia. No hay ensayos de
+  // dolor torácico en sí. Todo el reparto de fases es criterio del centro.
+  {
+    id: 'columna_toracica_mecanica',
+    nombre: 'Dorsalgia mecánica y dolor costovertebral',
+    regiones: ['columna'],
+    re: /tor[aá]cic|dorsalgi|dorsal|costovertebral|costal|interescapular|rigidez.*espalda alta/i,
+    duracionTotal: { semanas: 8, evidencia: 'CC' },
+    primeraLinea: 'Movilización torácica combinada con ejercicio de movilidad, y después carga de la cadena posterior. Los dos ensayos que respaldan movilizar la torácica lo hacen dentro de un programa de cuello o de lumbar, no de dorsalgia.',
+    fases: [
+      F('proteccion', 2, 'Recuperar movilidad torácica y respiración costal sin provocar el punto.', [
+        C('Dolor en reposo', 'eva', '<=', 4, 'CC', 'reposo'),
+        C('Dolor con la respiración profunda', 'eva', '<=', 3),
+      ]),
+      F('carga_progresiva', 4, 'Extensión y rotación torácica con carga, y resistencia de la cintura escapular.', [
+        C('Rotación torácica respecto del lado sano', 'rom_pct', '>=', 75),
+        C('Dolor durante el ejercicio', 'eva', '<=', 5),
+        C('Vuelta al nivel previo a las 24 h', 'tolerancia_carga', '>=', 1, 'silbernagel_2007'),
+      ]),
+      F('retorno_funcion', 2, 'La postura sostenida o el gesto de carga por encima de la cabeza que trajo al paciente.', [
+        C('Dolor en la tarea índice', 'eva', '<=', 2),
+        C('Rango torácico global', 'rom_pct', '>=', 85),
+      ]),
+    ],
+    ojo: 'ANTES DE TRATAR, DESCARTAR QUE NO SEA MECÁNICA. Una dorsalgia que no cambia con el movimiento ni con la posición, que despierta de noche, que viene con pérdida de peso, fiebre, dolor que se irradia al tórax anterior o antecedente oncológico, NO es de este protocolo y es derivación médica. La torácica es la región donde más seguido se trata como mecánico algo que no lo es. Y una vez descartado: el respaldo que tenemos es indirecto —Cho 2017 con 32 participantes para la postura de cabeza adelantada y Kostadinović 2020 con 80 para la lumbalgia—, así que las 8 semanas y todos los umbrales de acá son criterio del centro.',
+  },
   // ── CERVICAL ───────────────────────────────────────────────────────────
   {
     id: 'cervical_mecanica',
@@ -376,6 +405,89 @@ export const PROTOCOLOS = [
     ],
     ojo: 'La dosis de la guía para la resistencia de flexores es un programa domiciliario de hasta un año, 3 veces por semana; la manipulación, 1 vez por semana durante 3 a 8 sesiones. El test de flexión cráneo-cervical (de 22 a 30 mmHg, sostenes de 10 s) es un estándar de MEDICIÓN; usarlo como umbral de alta es criterio del centro.',
   },
+
+  // ── MUÑECA ─────────────────────────────────────────────────────────────
+  // Hasta el 11/12 ningún protocolo cubría la muñeca, así que cualquier caso
+  // de muñeca llegaba al razonador sin esqueleto. Van tres, porque los tres
+  // cuadros que llegan a la clínica no se parecen en nada entre sí: un nervio
+  // comprimido, un tendón sobrecargado y una muñeca que estuvo inmovilizada.
+  {
+    id: 'muneca_tunel_carpiano',
+    nombre: 'Síndrome del túnel carpiano',
+    regiones: ['muneca'],
+    re: /t[uú]nel carpian|carpal tunnel|nervio mediano|mediano|parestesia.*man|compresi[oó]n.*mediano|atrapamiento.*mediano/i,
+    duracionTotal: { semanas: 8, evidencia: 'CC' },
+    primeraLinea: 'Ortesis nocturna en posición neutra más deslizamiento neural del mediano y descarga de la demanda que reproduce los síntomas. Existe una guía de práctica clínica dedicada al cuadro (Erickson 2019): las recomendaciones concretas hay que leerlas del texto completo, así que acá todos los umbrales son criterio del centro.',
+    fases: [
+      F('proteccion', 2, 'Dormir la noche entera sin despertarse por la parestesia.', [
+        C('Parestesia nocturna', 'eva', '<=', 3, 'CC', 'nocturno'),
+        C('Síntomas a las 24 h de la actividad habitual, sin aumentar', 'tolerancia_carga', '>=', 1),
+      ]),
+      F('carga_progresiva', 4, 'Recuperar prensión y tolerancia a la demanda repetida, sin provocar síntomas distales.', [
+        C('Dolor durante el ejercicio', 'eva', '<=', 4),
+        C('Fuerza de prensión respecto del lado sano', 'fuerza_pct', '>=', 70),
+        C('QuickDASH', 'cuestionario', '<=', 30),
+      ]),
+      F('retorno_funcion', 2, 'La demanda real: el teclado, la herramienta o el trabajo manual que trajo al paciente.', [
+        C('Fuerza de prensión respecto del lado sano', 'fuerza_pct', '>=', 85),
+        C('Parestesia en la actividad objetivo', 'eva', '<=', 2),
+        C('QuickDASH', 'cuestionario', '<=', 15),
+      ]),
+    ],
+    ojo: 'EL DESLIZAMIENTO NEURAL NO ES UN ESTIRAMIENTO: si la secuencia reproduce o aumenta la parestesia distal, se recorta el recorrido, no se insiste. Y hay un límite que este protocolo no cubre: entumecimiento constante, pérdida de sensibilidad que no fluctúa o atrofia del pulgar sugieren daño axonal, y eso es derivación médica, no progresión de carga. La dinamometría de prensión acá sí corresponde, y conviene medirla en las tres fases.',
+  },
+  {
+    id: 'muneca_dequervain',
+    nombre: 'Tenosinovitis de De Quervain (primer compartimento extensor)',
+    regiones: ['muneca'],
+    re: /de ?quervain|primer compartimento|abductor largo.*pulgar|extensor corto.*pulgar|tenosinovitis.*pulgar|tendinop.*pulgar/i,
+    duracionTotal: { semanas: 10, evidencia: 'CC' },
+    primeraLinea: 'Carga progresiva del primer compartimento con descarga relativa de la pinza que lo reproduce. La ortesis de pulgar acompaña las primeras semanas; no sustituye la carga.',
+    fases: [
+      F('proteccion', 3, 'Bajar la irritabilidad sin inmovilizar del todo: la pinza fina se sigue usando dentro del umbral.', [
+        C('Dolor al agarrar objetos del día', 'eva', '<=', 3),
+        C('Dolor nocturno', 'eva', '<=', 2, 'CC', 'nocturno'),
+      ]),
+      F('carga_progresiva', 5, 'Tolerar carga creciente de los extensores del pulgar y de la desviación radial.', [
+        C('Dolor durante el ejercicio', 'eva', '<=', 5, 'silbernagel_2007'),
+        C('Vuelta al nivel previo a las 24 h', 'tolerancia_carga', '>=', 1, 'silbernagel_2007'),
+        C('Fuerza de pinza respecto del lado sano', 'fuerza_pct', '>=', 75),
+      ]),
+      F('retorno_funcion', 2, 'El gesto que trajo al paciente: levantar al bebé, la tijera, el mate, la herramienta.', [
+        C('Fuerza de pinza respecto del lado sano', 'fuerza_pct', '>=', 85),
+        C('Dolor en el gesto objetivo', 'eva', '<=', 2),
+        C('QuickDASH', 'cuestionario', '<=', 15),
+      ]),
+    ],
+    ojo: 'El test de Finkelstein reproduce el dolor pero NO distingue esto de una artrosis trapeciometacarpiana. Si el dolor es en la base del pulgar, con crepitación y en alguien de más de 50, el protocolo no es éste. Y si hay tumefacción marcada del compartimento con gatillo, conviene la consulta médica antes de cargar.',
+  },
+  {
+    id: 'muneca_post_inmovilizacion',
+    nombre: 'Muñeca post-inmovilización o post-quirúrgica (radio distal, escafoides)',
+    regiones: ['muneca'],
+    re: /post.?inmovilizaci|post.?yeso|sali[oó].*yeso|fractura.*radio|radio distal|colles|escafoides|post.?quir[uú]rgic|osteos[ií]ntesis/i,
+    duracionTotal: { semanas: 12, evidencia: 'CC' },
+    primeraLinea: 'Las primeras semanas son rango y edema, no fuerza. La prensión se recupera después y bastante más lento que el rango: querer adelantarla es lo que hace que la muñeca se inflame y se atrase.',
+    fases: [
+      F('proteccion', 3, 'Bajar el edema y recuperar rango sin forzar el foco. Sin carga axial.', [
+        C('Edema, perimetría respecto del lado sano', 'perimetria_pct', '<=', 110),
+        C('Dolor en el rango logrado', 'eva', '<=', 3),
+        C('Signos inflamatorios', 'signos_inflamatorios', '==', 0),
+      ]),
+      F('carga_progresiva', 6, 'Rango funcional y carga progresiva de prensión y de apoyo.', [
+        C('Flexo-extensión respecto del lado sano', 'rom_pct', '>=', 75),
+        C('Fuerza de prensión respecto del lado sano', 'fuerza_pct', '>=', 60),
+        C('Dolor durante el ejercicio', 'eva', '<=', 4),
+      ]),
+      F('retorno_funcion', 3, 'La demanda real, incluido el apoyo con carga si la actividad lo exige.', [
+        C('Flexo-extensión respecto del lado sano', 'rom_pct', '>=', 85),
+        C('Fuerza de prensión respecto del lado sano', 'fuerza_pct', '>=', 80),
+        C('QuickDASH', 'cuestionario', '<=', 15),
+      ]),
+    ],
+    ojo: 'ACÁ LA PROGRESIÓN DE CARGA NO LA DECIDE ESTE PROTOCOLO: la consolidación es radiológica y el alta para cargar la da el médico tratante. Lo que decide el protocolo es qué hacer dentro de ese permiso. Nunca aplicar a este cuadro el protocolo de una tendinopatía. El 80% de prensión respecto del lado sano es criterio del centro: fuera de la reconstrucción de LCA no hay umbrales validados, y en el radio distal la recuperación de prensión suele quedar por debajo del lado sano bastante después del alta funcional.',
+  },
+
 ];
 
 // Las cinco fuentes que este archivo estrenó —Holmgren 2012, Lucado 2022,
@@ -398,7 +510,7 @@ export function protocoloPara(region, tejido) {
     return { protocolo: null,
       motivo: 'Falta el tipo de tejido en la evaluación. Sin eso no se puede elegir protocolo: el programa de una tendinopatía no es el de un esguince ni el de un post-quirúrgico.' };
   }
-  const deLaRegion = PROTOCOLOS.filter(p => p.regiones.includes(region));
+  const deLaRegion = protocolosVigentes().filter(p => p.regiones.includes(region));
   if (!deLaRegion.length) {
     return { protocolo: null,
       motivo: `Todavía no hay protocolos cargados para ${region}. El plan se arma igual con el razonador; se cargan desde la pantalla de protocolos.` };
@@ -412,7 +524,136 @@ export function protocoloPara(region, tejido) {
 }
 
 export function protocoloPorId(id) {
-  return PROTOCOLOS.find(p => p.id === id) || null;
+  return protocolosVigentes().find(p => p.id === id) || null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// EL RELEVO: LA BASE MANDA, EL CÓDIGO ES EL RESPALDO
+// ═══════════════════════════════════════════════════════════════════════════
+// Mismo criterio que con las técnicas. Los protocolos de arriba son la
+// semilla: Manu los edita desde la pantalla y quedan en la base. La app lee la
+// base al arrancar y los deja acá con `usarProtocolos`.
+//
+// Por qué un relevo en memoria y no una consulta desde cada lado: este archivo
+// lo usan el razonador (para armar el esqueleto), el validador (para medir los
+// desvíos) y la pantalla. Si cada uno consultara la base por su cuenta
+// tendríamos tres versiones del protocolo y un día no coincidirían. Hay una
+// sola fuente y se cambia en un solo lugar.
+//
+// Si la base está vacía, no se puede leer o la tabla todavía no existe, se
+// sigue con la semilla: la clínica no se detiene por eso.
+let _protocolos = null;
+let _origenProtocolos = 'codigo';
+let _protocolosRotos = [];
+
+export function protocolosVigentes() { return _protocolos || PROTOCOLOS; }
+export function origenDeProtocolos() { return _origenProtocolos; }
+// Los protocolos que vinieron de la base y no se pudieron usar, con el motivo.
+// Se muestran en la pantalla: un protocolo que desaparece en silencio es peor
+// que uno que avisa que está mal escrito.
+export function protocolosRotos() { return _protocolosRotos; }
+
+export function usarProtocolos(filas) {
+  if (!filas || !filas.length) {
+    _protocolos = null; _origenProtocolos = 'codigo'; _protocolosRotos = [];
+    return { origen: 'codigo', protocolos: PROTOCOLOS.length, rotos: 0 };
+  }
+  const buenos = [];
+  const rotos = [];
+  let apagados = 0;
+  for (const f of filas) {
+    if (f.activo === false) { apagados++; }
+    // Un protocolo apagado no se borra: deja de ofrecerse. Así queda el
+    // registro de lo que se usó en los planes que ya se armaron con él.
+    if (f.activo === false) continue;
+    const p = protocoloDesdeFila(f);
+    if (p.error) rotos.push({ id: f.id, nombre: f.nombre, motivo: p.error });
+    else buenos.push(p.protocolo);
+  }
+  // Si TODAS las filas están rotas, se vuelve a la semilla: es mejor un
+  // protocolo viejo que ninguno. Pero si están apagadas a propósito, se
+  // respeta: Manu decidió no ofrecer ninguno y el razonador arma sin protocolo.
+  if (!buenos.length && !apagados) {
+    _protocolos = null; _origenProtocolos = 'codigo'; _protocolosRotos = rotos;
+    return { origen: 'codigo', protocolos: PROTOCOLOS.length, rotos: rotos.length, apagados };
+  }
+  _protocolos = buenos; _origenProtocolos = 'base'; _protocolosRotos = rotos;
+  return { origen: 'base', protocolos: buenos.length, rotos: rotos.length, apagados };
+}
+
+// Una fila de la base se convierte en protocolo. El `patron` es texto editable,
+// así que puede no compilar: en ese caso el protocolo se descarta con su
+// motivo, y no se cae la pantalla.
+export function protocoloDesdeFila(f) {
+  if (!f || !f.id) return { error: 'La fila no tiene id.' };
+  let re;
+  try { re = new RegExp(String(f.patron || ''), 'i'); }
+  catch (e) { return { error: `El patrón de búsqueda no es válido: ${e.message}` }; }
+  if (!String(f.patron || '').trim()) {
+    return { error: 'Sin patrón de búsqueda no hay forma de reconocer el tejido del caso.' };
+  }
+  const regiones = Array.isArray(f.regiones) ? f.regiones : [];
+  if (!regiones.length) return { error: 'No tiene ninguna región asignada.' };
+  const fasesCrudas = Array.isArray(f.fases) ? f.fases : [];
+  if (!fasesCrudas.length) return { error: 'No tiene fases: un protocolo sin fases no impone ningún esqueleto.' };
+  const fases = [];
+  for (const fa of fasesCrudas) {
+    try { exigirEstrategia(fa.fase); }
+    catch (e) { return { error: `Fase "${fa.fase}" desconocida: ${e.message}` }; }
+    fases.push(F(
+      fa.fase,
+      Number(fa.semanas) || 0,
+      String(fa.objetivo || ''),
+      (Array.isArray(fa.criterios) ? fa.criterios : []).map(c => C(
+        c.que, c.metrica, c.operador,
+        // Number(null) y Number('') dan 0 y un umbral de 0 se cumple siempre:
+        // un umbral vacío tiene que quedar en null, no en cero.
+        c.umbral === null || c.umbral === undefined || c.umbral === '' ? null : Number(c.umbral),
+        c.evidencia || 'CC', c.ref ?? null,
+      )),
+      // La duración de la fase es SIEMPRE criterio del centro, venga de donde
+      // venga la fila: ningún ensayo prueba cuánto dura una fase.
+      'CC',
+    ));
+  }
+  return { protocolo: {
+    id: f.id,
+    nombre: String(f.nombre || f.id),
+    regiones,
+    re,
+    duracionTotal: {
+      semanas: Number(f.duracion_semanas) || fases.reduce((n, x) => n + x.semanas, 0),
+      evidencia: f.duracion_evidencia || 'CC',
+    },
+    primeraLinea: String(f.primera_linea || ''),
+    fases,
+    ojo: String(f.ojo || ''),
+  } };
+}
+
+// El camino inverso: la semilla para la base. Se usa una sola vez, desde la
+// pantalla, cuando la tabla está vacía.
+export function filasDeProtocolosDesdeElCodigo() {
+  return PROTOCOLOS.map((p, i) => ({
+    id: p.id,
+    nombre: p.nombre,
+    regiones: p.regiones,
+    patron: p.re.source,
+    duracion_semanas: p.duracionTotal.semanas,
+    duracion_evidencia: p.duracionTotal.evidencia,
+    primera_linea: p.primeraLinea || '',
+    ojo: p.ojo || '',
+    fases: p.fases.map(f => ({
+      fase: f.fase, semanas: f.semanas, objetivo: f.objetivo,
+      criterios: f.criterios.map(c => ({
+        que: c.que, metrica: c.metrica, operador: c.operador,
+        umbral: c.umbral, evidencia: c.evidencia, ref: c.ref,
+      })),
+    })),
+    orden: i,
+    activo: true,
+    origen: 'catalogo',
+  }));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

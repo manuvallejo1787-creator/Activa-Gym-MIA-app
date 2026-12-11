@@ -1654,3 +1654,60 @@ export function useTecnicas(){
 
   return{tecnicas,loading,origen,problema,saveTecnica,sembrar,refetch:fetch}
 }
+
+// ── LOS PROTOCOLOS DE REHABILITACIÓN ───────────────────────────────────────
+// Mismo patrón que useTecnicas, y por la misma razón: la base manda cuando
+// tiene filas, el código queda de respaldo, y si la tabla no existe todavía la
+// clínica funciona igual con la semilla.
+export function useProtocolos(){
+  const [protocolos,setProtocolos]=useState([])
+  const [loading,setLoading]=useState(true)
+  const [origen,setOrigen]=useState('codigo')
+  const [problema,setProblema]=useState(null)
+
+  const fetch=useCallback(async()=>{
+    if(!isSupabaseReady){setLoading(false);setOrigen('codigo');return}
+    try{
+      const{data,error}=await supabase.from('fisio_protocolos').select('*').order('orden')
+      if(error)throw error
+      setProtocolos(data||[])
+      setOrigen((data||[]).length?'base':'codigo')
+      setProblema(null)
+    }catch(e){
+      const falta=/relation .* does not exist|schema cache|PGRST205/i.test(e.message||'')
+      setProblema(falta
+        ? 'La tabla de protocolos todavía no existe en la base. Se están usando los protocolos del código, que andan igual; para poder editarlos hay que crearla.'
+        : `No se pudieron leer los protocolos: ${e.message}. Se sigue con los del código.`)
+      setProtocolos([]);setOrigen('codigo')
+    }
+    finally{setLoading(false)}
+  },[])
+
+  useEffect(()=>{
+    fetch()
+    if(!isSupabaseReady)return
+    const ch=supabase.channel('prot_'+Math.random().toString(36).slice(2,6))
+      .on('postgres_changes',{event:'*',schema:'public',table:'fisio_protocolos'},()=>fetch())
+      .subscribe()
+    return()=>supabase.removeChannel(ch)
+  },[fetch])
+
+  const saveProtocolo=useCallback(async(p)=>{
+    if(!isSupabaseReady)throw new Error('Sin conexión a la base: el cambio no se puede guardar.')
+    const fila={...p,updated_at:new Date().toISOString()}
+    const{error}=await supabase.from('fisio_protocolos').upsert(fila,{onConflict:'id'})
+    if(error)throw new Error(explicarErrorDeGuardado(error,'fisio_protocolos'))
+    await fetch()
+    return fila
+  },[fetch])
+
+  const sembrar=useCallback(async(filas)=>{
+    if(!isSupabaseReady)throw new Error('Sin conexión a la base.')
+    const{error}=await supabase.from('fisio_protocolos').upsert(filas,{onConflict:'id',ignoreDuplicates:true})
+    if(error)throw new Error(explicarErrorDeGuardado(error,'fisio_protocolos'))
+    await fetch()
+    return filas.length
+  },[fetch])
+
+  return{protocolos,loading,origen,problema,saveProtocolo,sembrar,refetch:fetch}
+}

@@ -141,6 +141,7 @@ console.log('\n3. LAS SEIS TABLAS — ninguna queda sin guarda');
     // relajación (11/12/2026). Es el protocolo del centro, no de un paciente:
     // no hay dueño que verificar, y por eso va clasificada a mano acá.
     fisio_tecnicas:          'base de técnicas de la sesión del centro',
+    fisio_protocolos:        'protocolos de rehabilitación por región y tejido del centro',
   };
   const sinGuarda = [...tablas].filter(t => !conGuarda.has(t) && !SIN_DUENO[t]);
   ok(sinGuarda.length === 0,
