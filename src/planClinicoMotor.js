@@ -67,22 +67,30 @@ export const DOSIS_FASE = {
   proteccion: {
     series: 3, reps: '30-45 seg', carga: 'Isométrica submáxima (~40-70% MVC)',
     frecuencia: 'Diario o 2 veces/día', descanso: '60 seg',
-    intencion: 'Analgesia y protección. No buscar adaptación, buscar tolerancia.',
-    // Rango de EVA tolerable DURANTE el ejercicio, estructurado.
-    // Antes esto vivía solo dentro de `intencion`, en prosa: no se podía
-    // mostrar en la sesión ni comparar contra el EVA registrado.
-    eva: { max: 2, techo: 3, ventana24h: 0,
-      regla: 'Hasta 2/10 durante el ejercicio. Por encima de 3/10 se baja la dosis o se cambia el ejercicio. A las 24 h debe volver al nivel previo.' },
+    intencion: 'Tolerar carga sin irritar. No buscar adaptación, buscar tolerancia.',
+    // ─── EL UMBRAL DE DOLOR, CORREGIDO EL 11/12/2026 ──────────────────
+    // Estaba en 2/10 con techo de 3. Lo puse por prudencia y resultó MÁS
+    // RESTRICTIVO que la única regla que viene de un ensayo: Silbernagel
+    // 2007 (ECA nivel 1) mostró que seguir cargando el tendón guiándose por
+    // un modelo de monitorización del dolor no empeora el resultado frente
+    // a suspender la actividad seis semanas.
+    // Lo que manda no es que la sesión termine sin dolor, sino que a las
+    // 24 h el dolor haya vuelto al nivel previo. La regla de "cero dolor"
+    // no tiene respaldo, y en fase irritable el miedo a cargar retrasa.
+    // Se sube a 3/10 con techo de 5 — sigue siendo la fase más conservadora
+    // de las tres, pero ya no inventa prudencia por encima de la evidencia.
+    eva: { max: 3, techo: 5, ventana24h: 0, evidencia: 'silbernagel_2007',
+      regla: 'Hasta 3/10 durante el ejercicio. Entre 4 y 5/10 se tolera sólo si a las 24 h volvió al nivel previo. Por encima de 5/10 se baja la dosis o se cambia el ejercicio. Lo que decide es el dolor de mañana, no el de ahora.' },
   },
   carga_progresiva: {
     series: 3, reps: '8-15', carga: 'Progresiva · excéntrico lento (3-4 seg)',
     frecuencia: '3-4 veces/semana', descanso: '90 seg',
     intencion: 'Reintroducir carga y restaurar control motor.',
-    eva: { max: 3, techo: 5, ventana24h: 1,
-      regla: 'Hasta 3/10 durante el ejercicio es aceptable si baja en 24 h. Entre 4 y 5/10 se tolera solo si a las 24 h volvió al nivel previo. Por encima de 5/10 se interrumpe.' },
+    eva: { max: 5, techo: 5, ventana24h: 1, evidencia: 'silbernagel_2007',
+      regla: 'Hasta 5/10 durante el ejercicio, siempre que a las 24 h vuelva al nivel previo. Si al día siguiente sigue por encima, la dosis estuvo alta: se baja, no se interrumpe todo.' },
   },
   retorno_funcion: {
-    series: 4, reps: '6-10', carga: 'Pesado-lento y específico del objetivo',
+    series: 4, reps: '6-8 RM', carga: 'Pesado-lento y específico del objetivo',
     frecuencia: '2-3 veces/semana', descanso: '120-150 seg',
     intencion: 'Capacidad funcional del gesto objetivo, sin compensaciones ni dolor residual.',
     eva: { max: 4, techo: 5, ventana24h: 1,

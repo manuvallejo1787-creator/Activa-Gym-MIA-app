@@ -48,7 +48,15 @@ console.log('\n2. Lo que hace que la sesión la pueda dar otro');
   ok(/Dosis del bloque/.test(html), 'cada bloque con su dosis');
   ok(/6 a 10 min/.test(html), '  la preparación en minutos');
   ok(/20 a 30 s sostenidos/.test(html), '  el isométrico en segundos sostenidos');
-  ok(/8 a 12 repeticiones/.test(html), '  y la carga en series por repeticiones');
+  // La carga pasó a prescribirse en RM el 11/12, siguiendo el ensayo de
+  // Beyer 2015: la progresión del pesado-lento va de 15RM a 6RM, no en
+  // repeticiones sueltas.
+  ok(/RM/.test(html) && /series/.test(html),
+    '  y la carga en series por RM, como el ensayo que la respalda');
+  ok(/Ensayo aleatorizado/.test(html),
+    '  CON LA ETIQUETA DE DÓNDE SALE: el fisio de la sala ve si el número tiene respaldo o es criterio del centro');
+  ok(/Criterio del centro/.test(html),
+    '  y los bloques sin respaldo publicado se marcan como tales, en el papel');
   ok(/<b>Cómo:<\/b>/.test(html),
     'CÓMO se aplica cada técnica: sin esto es un nombre suelto y hay que preguntarle a Manu');
   ok(/Sobre: /.test(html), 'y sobre qué estructura');

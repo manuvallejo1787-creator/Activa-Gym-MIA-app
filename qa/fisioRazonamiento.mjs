@@ -572,8 +572,12 @@ console.log('\n18. Seis de seis, o el ejercicio no se prescribe');
   ok(v.completos.length === 2, 'y los dos quedan completos');
   ok(/Mano en frente/.test(v.completos[0].procedimiento),
     'el procedimiento lo pone la BIBLIOTECA, no la IA: "' + v.completos[0].procedimiento.slice(0, 45) + '..."');
-  ok(/2\/10/.test(v.completos[0].dolor),
-    'y el umbral de dolor lo pone la fase, no la IA: "' + v.completos[0].dolor.slice(0, 50) + '..."');
+  // El control es que el umbral venga de la FASE y no de la IA, no cuál es
+  // el número: el número cambió el 11/12 al corregirlo contra la evidencia
+  // (Silbernagel 2007), y un arnés que fija el valor a mano se rompe cada vez
+  // que se corrige un número en lugar de controlar lo que importa.
+  ok(/\d\/10/.test(v.completos[0].dolor) && /24 h|mañana/i.test(v.completos[0].dolor),
+    'y el umbral de dolor lo pone la fase, no la IA, con su ventana de 24 h: "' + v.completos[0].dolor.slice(0, 60) + '..."');
   ok(v.completos[0].etapa === 1 && v.completos[0].fase === 'proteccion',
     'cada ejercicio sabe de qué fase y de qué etapa es');
 }

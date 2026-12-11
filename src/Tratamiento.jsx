@@ -706,6 +706,28 @@ export function EjecutarSesion({
             {b.dosis?.nota && (
               <div style={{ fontSize: 10, color: MO, marginTop: 6, lineHeight: 1.45 }}>{b.dosis.nota}</div>
             )}
+            {/* DE DÓNDE SALE ESTA DOSIS (11/12/2026)
+                Hasta hoy el sistema mostraba series, repeticiones y segundos
+                sin decir de dónde salían. Un número sin origen se obedece;
+                uno que dice su origen se puede discutir. "Criterio del
+                centro" no es una falla: es lo que permite que Manu defienda
+                su criterio sabiendo que es suyo. */}
+            {b.evidencia && (
+              <div style={{ marginTop: 6, display: 'flex', gap: 6, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                <span style={{ ...tag(b.evidencia.nivel.color), flexShrink: 0 }}>
+                  {b.evidencia.nivel.label}
+                </span>
+                <span style={{ fontSize: 9, color: GM, lineHeight: 1.45, flex: 1, minWidth: 140 }}>
+                  {b.evidencia.fuente
+                    ? <>{b.evidencia.fuente.cita.split('.')[0]}
+                        {b.evidencia.enlace && <> · <a href={b.evidencia.enlace} target="_blank" rel="noreferrer"
+                          style={{ color: NV }}>ver fuente</a></>}
+                        {b.evidencia.advertencia && <><br/><span style={{ color: AM }}>{b.evidencia.advertencia}</span></>}
+                      </>
+                    : b.evidencia.texto}
+                </span>
+              </div>
+            )}
           </div>
 
           <div style={{ padding: '8px 12px 10px' }}>

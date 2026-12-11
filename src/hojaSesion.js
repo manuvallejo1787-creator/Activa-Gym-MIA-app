@@ -123,6 +123,11 @@ export function hojaDeSesionHTML({
             </div>` : ''}
         </div>
         ${b.dosis?.nota ? `<div style="font-size:9px;color:#6D28D9;padding:5px 11px 0;line-height:1.45">${esc(b.dosis.nota)}</div>` : ''}
+        ${b.evidencia ? `<div style="font-size:8px;color:#6B7280;padding:4px 11px 0;line-height:1.4">
+          <span style="border:1px solid ${b.evidencia.nivel.color};color:${b.evidencia.nivel.color};border-radius:9px;padding:0 5px">${esc(b.evidencia.nivel.label)}</span>
+          ${b.evidencia.fuente ? esc(b.evidencia.fuente.cita) : esc(b.evidencia.texto)}
+          ${b.evidencia.advertencia ? `<br/><span style="color:#B45309">${esc(b.evidencia.advertencia)}</span>` : ''}
+        </div>` : ''}
         <div style="padding:6px 11px 9px">
           ${b.vacioPorque ? `<div style="font-size:9px;color:#B45309;line-height:1.45">${esc(b.vacioPorque)}</div>` : ''}
           ${b.items.map(it => `
