@@ -42,11 +42,30 @@ const seccion = (titulo, cuerpo) =>
 export function informeRehabHTML({
   paciente, evaluacion, analisis, criterios = [], programa,
   evaluados = null, marca = {}, evaluador = '',
+  // ─── QUÉ VE EL SOCIO, Y QUÉ NO (10/12/2026) ────────────────────────────
+  // Manu: "No quiero que el pdf del socio reciba los ejercicios detallados a
+  // menos que yo lo especifique y pueda editar."
+  // El detalle del ejercicio —con su procedimiento, su dosis, hasta dónde
+  // puede doler y cómo progresa— es el protocolo del centro. Imprimirlo por
+  // defecto es regalarlo con cada plan. Ahora va APAGADO: el socio recibe su
+  // plan, sus fases, sus objetivos y sus criterios, y el detalle del
+  // ejercicio se da en la sesión.
+  incluirEjercicios = false,
+  // Lo que Manu escribe para ESTE socio. Se imprime tal cual, arriba del
+  // plan, y es editable antes de imprimir.
+  notaParaElSocio = '',
 }) {
   const nav = marca.colorPrimary || '#1A2744';
   const regs = (programa?.regiones || evaluacion?.regiones ||
                 (evaluacion?.region ? [evaluacion.region] : []))
                .map(r => REGIONES[r]?.label || r).filter(Boolean);
+
+  // La nota que Manu escribe para este socio. Va primero, porque es lo que
+  // él quiere que el socio lea antes que cualquier otra cosa.
+  const nota = String(notaParaElSocio || '').trim() ? `
+    <div style="border:1px solid #93C5FD;background:#EFF6FF;border-radius:7px;padding:11px 13px;margin:12px 0">
+      <div style="font-size:11px;line-height:1.6;white-space:pre-wrap">${esc(notaParaElSocio.trim())}</div>
+    </div>` : '';
 
   // ── Lo que no se puede dejar pasar: primero, siempre ──
   const alertas = (analisis?.no_dejar_pasar || []).length ? `
@@ -154,6 +173,15 @@ export function informeRehabHTML({
             // evaluación no podía dar la sesión sin preguntar.
             // Ahora salen las seis: qué es y para qué, cómo se hace, la dosis,
             // hasta dónde puede doler, cómo progresa y cómo regresa.
+            // Apagado por defecto: el detalle del ejercicio es el protocolo
+            // del centro, no parte de la entrega al socio.
+            if (!incluirEjercicios) {
+              const n = (f.ejercicios || []).length;
+              return n ? `<div style="font-size:9px;color:#6B7280;margin:5px 0 3px 6px;font-style:italic">
+                ${n} ejercicio(s) prescritos para esta fase. El detalle —cómo se hace cada uno,
+                su dosis y hasta dónde puede doler— se entrega y se supervisa en la sesión.
+              </div>` : '';
+            }
             const ejs = f.ejercicios || [];
             // Los ejercicios vienen con su etapa; se agrupan para que la hoja
             // se lea como se da la sesión, escalón por escalón.
@@ -227,6 +255,7 @@ ${programa?.titulo ? `<div style="margin:10px 0">
   </div>
 </div>` : ''}
 
+${nota}
 ${alertas}
 ${analisis?.lectura_global ? seccion('Formulación del caso', `<div style="font-size:11px;line-height:1.65">${esc(analisis.lectura_global)}</div>`) : ''}
 ${seccion('Interpretación de los hallazgos', interpretacion)}

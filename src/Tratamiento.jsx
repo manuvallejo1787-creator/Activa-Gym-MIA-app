@@ -491,7 +491,13 @@ export function EjecutarSesion({
     const reg = s.regiones?.[0]?.region || s.region || null;
     if (!reg || !s.fase) return null;
     try {
-      return armarSesionDetallada({ region: reg, estrategia: s.fase, ejercicios: s.ejercicios || [] });
+      return armarSesionDetallada({
+        region: reg, estrategia: s.fase, ejercicios: s.ejercicios || [],
+        // Lo que la IA eligió para esta región y fase, si lo eligió. Viaja
+        // con la sesión desde el plan; si no viene, los bloques manuales
+        // salen del catálogo por defecto y la sesión sale igual.
+        tecnicasElegidas: s.tecnicas || null,
+      });
     } catch { return null; }
   }, [s]);
 

@@ -570,6 +570,17 @@ export function generarSesionesPlan({
         consultasSemana: porSemana,
         ejercicios: (base.ejercicios || []).map(e => ({ ...e, id: genId('ej'), activo: true, editado: false })),
         criterios: (base.criterios || []).map(c => ({ ...c, id: genId('cr') })),
+        // LAS TÉCNICAS DE LOS BLOQUES MANUALES (10/12/2026)
+        // Viajan DENTRO de la sesión, igual que el rango de EVA: al abrirla,
+        // lo que la IA eligió para preparar el tejido está ahí sin depender
+        // de que la pantalla vuelva a buscar el plan.
+        tecnicas: (() => {
+          const rr = (base.pres.regiones || []).find(r => r.fase === faseDom);
+          if (!rr) return [];
+          const det = (plan.fases_detalle || []).find(x => x.region === rr.region);
+          const ff = (det?.fases || []).find(x => x.fase === faseDom);
+          return ff?.tecnicas || [];
+        })(),
         objetivo: (base.pres.regiones || []).map(r => r.objetivo).filter(Boolean).join(' · '),
         notas: '',
         editado: false,

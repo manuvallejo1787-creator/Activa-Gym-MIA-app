@@ -85,22 +85,39 @@ export function Cuestionario({
                 {i + 1}.
               </span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 11, color: GD, lineHeight: 1.45, marginBottom: 5 }}>
+                <div style={{ fontSize: 11, color: GD, lineHeight: 1.45, marginBottom: 6 }}>
                   {it.texto}
                   {it.dominio && (
                     <span style={{ fontSize: 9, color: GM }}> · {c.dominios[it.dominio].label}</span>
                   )}
                 </div>
-                <select value={sinResponder ? '' : val}
-                  onChange={e => onCambio(it.id, e.target.value)}
-                  style={{ border: `1px solid ${sinResponder ? AM : GL}`, borderRadius: 6,
-                    padding: '5px 8px', fontSize: 11, width: '100%', maxWidth: 300,
-                    fontFamily: 'Arial,sans-serif', background: sinResponder ? '#FFFBEB' : WH }}>
-                  <option value="">Sin responder</option>
-                  {esc.opciones.map(o => (
-                    <option key={o.v} value={o.v}>{o.v} · {o.label}</option>
-                  ))}
-                </select>
+                {/* ─── LA ESCALA A LA VISTA (10/12/2026) ──────────────────
+                    Manu: "que aparezcan las preguntas, las puntuaciones
+                    posibles CON SUS SIGNIFICADOS, y que saque la cuenta
+                    automáticamente, todo en la misma pantalla".
+                    Estaba en un desplegable: había que abrirlo para saber qué
+                    significaba cada número, y cerrarlo para ver el siguiente.
+                    Con 11 o 20 preguntas eso son 20 aperturas por paciente.
+                    Ahora cada opción es un botón con su número y su
+                    significado, siempre visibles. */}
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  {esc.opciones.map(o => {
+                    const elegida = !sinResponder && Number(val) === o.v;
+                    return (
+                      <button key={o.v} type="button"
+                        onClick={() => onCambio(it.id, elegida ? '' : o.v)}
+                        style={{ flex: '1 1 auto', minWidth: 86, textAlign: 'left',
+                          cursor: 'pointer', fontFamily: 'Arial,sans-serif',
+                          background: elegida ? NV : WH,
+                          color: elegida ? WH : GD,
+                          border: `1px solid ${elegida ? NV : GL}`,
+                          borderRadius: 6, padding: '5px 8px', lineHeight: 1.25 }}>
+                        <div style={{ fontSize: 13, fontWeight: 800 }}>{o.v}</div>
+                        <div style={{ fontSize: 9, opacity: elegida ? .9 : .75 }}>{o.label}</div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

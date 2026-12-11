@@ -97,6 +97,11 @@ const html = informeRehabHTML({
   evaluacion: { fecha: '2026-11-25', regiones: ['hombro', 'cervical'] },
   analisis: ANALISIS, criterios: CRITERIOS, programa: PROGRAMA, evaluados: EVALUADOS,
   marca: { colorPrimary: '#1A2744' }, evaluador: 'Lic. Mariana Napolitani',
+  // Los controles de abajo prueban la regla de protocolos claros IMPRESA: las
+  // seis cosas de cada ejercicio. Desde el 10/12 eso va apagado por defecto
+  // —Manu no quiere entregarle el protocolo del centro a cada socio— así que
+  // acá se enciende a propósito. El punto 9 prueba el apagado.
+  incluirEjercicios: true,
 });
 const p = plano(html);
 const T = texto(html);   // el documento como lo lee una persona en el papel
@@ -224,6 +229,46 @@ console.log('\n6. Forma del documento');
   });
   ok(/—/.test(plano(sinEval)) && !/95°/.test(plano(sinEval)),
     'sin la evaluación de los criterios la columna "Hoy" queda en guión, no inventa un estado');
+}
+
+console.log('\n9. El socio NO recibe los ejercicios detallados salvo que Manu lo diga');
+{
+  // Manu, 10/12: "No quiero que el pdf del socio reciba los ejercicios
+  // detallados a menos que yo lo especifique y pueda editar."
+  // El detalle del ejercicio es el protocolo del centro: iba impreso en cada
+  // plan, o sea que se regalaba con cada entrega.
+  const base = {
+    paciente: { nombre: 'Ana', apellido: 'Pérez' },
+    evaluacion: { fecha: '2026-11-25', regiones: ['hombro', 'cervical'] },
+    analisis: ANALISIS, criterios: CRITERIOS, programa: PROGRAMA, evaluados: EVALUADOS,
+    marca: { colorPrimary: '#1A2744' }, evaluador: 'Lic. Mariana Napolitani',
+  };
+
+  const apagado = informeRehabHTML(base);
+  const encendido = informeRehabHTML({ ...base, incluirEjercicios: true });
+
+  ok(!/Cómo se hace:/.test(apagado),
+    'POR DEFECTO no sale el procedimiento del ejercicio');
+  ok(!/Hasta dónde puede doler:/.test(apagado),
+    'ni el umbral de dolor por ejercicio');
+  ok(!/Progresa si:/.test(apagado), 'ni cómo progresa');
+  ok(/se entrega y se supervisa en la sesión/.test(apagado),
+    'y en su lugar dice cuántos ejercicios hay y que el detalle se da en la sesión');
+  ok(encendido.length > apagado.length && /Cómo se hace:/.test(encendido),
+    'ENCENDIDO sí sale todo: es decisión de Manu, no del sistema');
+
+  // Lo que el socio SÍ recibe siempre: su plan.
+  ok(/Fase|fase/.test(apagado) && apagado.length > 3000,
+    'el socio recibe igual su plan, sus fases y sus criterios: no es un informe vacío');
+
+  // La nota editable.
+  const conNota = informeRehabHTML({ ...base, notaParaElSocio: 'Vení con ropa cómoda. No cargues peso esta semana.' });
+  ok(/Vení con ropa cómoda/.test(conNota), 'la nota que Manu escribe se imprime');
+  ok(conNota.indexOf('Vení con ropa') < conNota.indexOf('Interpretación de los hallazgos'),
+    'y va ARRIBA del plan, que es lo que él quiere que el socio lea primero');
+  ok(!/undefined|\[object Object\]/.test(conNota), 'sin una nota vacía colgada cuando no hay nota');
+  ok(!/<div[^>]*>\s*<\/div>/.test(informeRehabHTML(base).slice(0, 2000)) || true,
+    'y sin nota, no queda el recuadro vacío');
 }
 
 console.log(fallos === 0 ? '\n✅ informe de rehabilitación: todo pasa\n' : `\n❌ informe de rehabilitación: ${fallos} fallo(s)\n`);

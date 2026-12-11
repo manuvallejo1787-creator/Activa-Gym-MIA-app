@@ -116,6 +116,17 @@ console.log('\n4. Las técnicas que NO existían en el sistema');
       `  y en qué fases corresponden`);
   }
 
+  // EL TOTAL, CONTADO. En el commit del 10/12 escribí "128 técnicas" sin
+  // contarlas: son 110. Un número que nadie cuenta es un número inventado, y
+  // el arnés está para que no vuelva a pasar.
+  {
+    const todas = Object.values(TECNICAS).flatMap(bl => Object.values(bl).flat());
+    const porTipo = todas.reduce((a, t) => ({ ...a, [t.tipo]: (a[t.tipo] || 0) + 1 }), {});
+    console.log(`     (${todas.length} técnicas: ${Object.entries(porTipo).map(([k, v]) => `${v} ${k}`).join(', ')})`);
+    ok(todas.length === 110,
+      `son 110 técnicas, contadas (hay ${todas.length}) — si se agregan, se actualiza este número a mano, a propósito`);
+  }
+
   // El IASTM no va en tejido agudo, y eso tiene que estar respetado.
   const iastmAgudo = REGIONES.flatMap(r =>
     (TECNICAS[r]?.preparacion || []).filter(x => x.tipo === 'iastm' && x.en.includes('proteccion')));
@@ -203,6 +214,99 @@ console.log('\n7. Una fase comercial revienta acá, no silenciosamente');
   let tiro2 = false;
   try { armarSesionDetallada({ region: 'hombro', estrategia: 'restaura' }); } catch { tiro2 = true; }
   ok(tiro2, 'y el armador también: no arma una sesión con una fase que no es clínica');
+}
+
+console.log('\n8. La IA piensa la sesión bloque por bloque');
+{
+  // Manu, 10/12: "hacé este paso porque es el que me permite acelerar el
+  // trabajo de planificación y sistematizar los protocolos para que el día de
+  // mañana pueda delegar."
+  // Antes la IA devolvía una lista plana de ejercicios y el sistema la
+  // repartía por palabra. Ahora elige, además, la técnica manual, el IASTM,
+  // el estiramiento asistido y la relajación de cada fase.
+  const { promptEnriquecerPlan, fusionarPlanConIA } = await import('../src/fisioRazonamiento.js');
+
+  // ── El pedido le dice qué hay y con qué id ──
+  const prompt = promptEnriquecerPlan({
+    plan: { nombre: 'Plan', semanas: 8, sesiones_presupuestadas: 16,
+      fases_detalle: [{ region: 'hombro', tejido: 'Tendinopatía',
+        fases: [{ fase: 'carga_progresiva', label: 'Carga progresiva', semanaDesde: 1, semanaHasta: 8, criterios: [] }] }] },
+    analisis: { lectura_global: 'Tendinopatía crónica' }, regiones: ['hombro'],
+    resumenDeterminista: 'EVA 5',
+  });
+  const txt = typeof prompt === 'string' ? prompt : (prompt.prompt || JSON.stringify(prompt));
+  ok(/LOS BLOQUES Y SU ORDEN/.test(txt), 'el pedido le explica que la sesión son bloques en orden');
+  ok(/CATÁLOGO DE TÉCNICAS/.test(txt) && /tec_hombro_preparacion_/.test(txt),
+    'y le pasa el catálogo de técnicas con sus ids: sin esto no puede elegir terapia manual');
+  ok(/\[IASTM\]/.test(txt), 'marcando cuáles son de IASTM');
+  ok(/fases: carga_progresiva/.test(txt) || /fases: proteccion/.test(txt),
+    'y en qué fases se habilita cada una');
+  ok(/"bloque": "movilidad"/.test(txt), 'a cada ejercicio le pide declarar su bloque');
+  ok(/NO la escribís vos/.test(txt),
+    'Y LE PROHÍBE ESCRIBIR LA DOSIS DEL BLOQUE: ésa es determinista, como el resto de la regla de protocolos claros');
+  ok(/faltan_en_catalogo/.test(txt),
+    'y si le falta una técnica la tiene que declarar, no inventarla');
+
+  // ── Lo que devuelve se valida contra el catálogo ──
+  const plan = { id: 'p1', semanas: 8, fases_detalle: [{ region: 'hombro', tejido: 'Tendinopatía',
+    fases: [{ fase: 'carga_progresiva', label: 'Carga progresiva', semanaDesde: 1, semanaHasta: 8, criterios: [] }] }] };
+  const salida = { por_region: [{ region: 'hombro', fases: [{ fase: 'carga_progresiva',
+    etapas: [{ n: 1, nombre: 'Carga inicial', ejercicios: [{ id: 'rh_s01', bloque: 'carga', para_que: 'x', dosis: { series: 3, reps: '10' } }] }],
+    tecnicas: [
+      { bloque: 'preparacion', id: 'tec_hombro_preparacion_4', por_que: 'tendinopatía crónica' },
+      { bloque: 'estiramientos', id: 'tec_hombro_estiramientos_0', por_que: 'cápsula posterior rígida' },
+      { bloque: 'relajacion', id: 'tec_hombro_relajacion_0', por_que: 'cerrar en descarga' },
+      { bloque: 'preparacion', id: 'tec_inventada_preparacion_9', por_que: 'inventada' },
+    ] }] }] };
+  const r = fusionarPlanConIA(plan, salida, ['hombro']);
+  const f = r.plan.fases_detalle[0].fases[0];
+  ok((f.tecnicas || []).length === 3, `acepta las 3 técnicas reales (aceptó ${(f.tecnicas || []).length})`);
+  ok(r.fantasmas.some(x => x.tipo === 'tecnica'),
+    'Y DESCARTA LA INVENTADA, igual que hace con los ejercicios: una técnica inventada es una indicación que el fisio de la sala no puede dar');
+  ok(f.ejercicios[0].bloque === 'carga' && f.ejercicios[0].bloqueDeclarado === true,
+    'el ejercicio queda con el bloque que la IA declaró');
+
+  // Un plan enriquecido ANTES de hoy no trae `bloque`: lo resuelve la regla
+  // de palabra, así que también sale ordenado.
+  const vieja = JSON.parse(JSON.stringify(salida));
+  delete vieja.por_region[0].fases[0].etapas[0].ejercicios[0].bloque;
+  const r2 = fusionarPlanConIA(plan, vieja, ['hombro']);
+  const f2 = r2.plan.fases_detalle[0].fases[0];
+  ok(f2.ejercicios[0].bloque && f2.ejercicios[0].bloqueDeclarado === false,
+    'y un plan de antes de hoy, sin bloque declarado, lo resuelve la regla de palabra');
+
+  // ── EL IASTM EN TEJIDO AGUDO REBOTA ──
+  const plan3 = { id: 'p3', semanas: 4, fases_detalle: [{ region: 'hombro',
+    fases: [{ fase: 'proteccion', semanaDesde: 1, semanaHasta: 4, criterios: [] }] }] };
+  const mala = { por_region: [{ region: 'hombro', fases: [{ fase: 'proteccion',
+    etapas: [{ n: 1, ejercicios: [{ id: 'rh_s01', bloque: 'carga', dosis: {} }] }],
+    tecnicas: [{ bloque: 'preparacion', id: 'tec_hombro_preparacion_4', por_que: 'iastm en agudo' }] }] }] };
+  const r3 = fusionarPlanConIA(plan3, mala, ['hombro']);
+  ok((r3.plan.fases_detalle[0].fases[0].tecnicas || []).length === 0,
+    'SI LA IA PROPONE IASTM EN PROTECCIÓN, NO PASA: instrumentar un tejido agudo lo irrita');
+  ok(r3.avisos.some(a => /no está habilitada en esa fase/.test(a)),
+    '  y se avisa cuál se descartó y por qué, en lugar de callarlo');
+
+  // Un bloque sin técnica se avisa: la sesión cae al catálogo, no queda vacía.
+  const sinTecnicas = JSON.parse(JSON.stringify(salida));
+  sinTecnicas.por_region[0].fases[0].tecnicas = [];
+  const r4 = fusionarPlanConIA(plan, sinTecnicas, ['hombro']);
+  ok(r4.avisos.filter(a => /no eligió técnica/.test(a)).length === 3,
+    'y si no eligió ninguna técnica, se avisa por los tres bloques');
+
+  // ── Y lo elegido llega a la sesión ──
+  const s1 = armarSesionDetallada({ region: 'hombro', estrategia: 'carga_progresiva', ejercicios: [],
+    tecnicasElegidas: f.tecnicas });
+  const prep = s1.bloques.find(b => b.id === 'preparacion');
+  ok(prep.items.length === 1 && prep.items[0].elegidaPorIA,
+    'LA SESIÓN USA LO QUE LA IA ELIGIÓ, no el catálogo por defecto');
+  ok(/IASTM/.test(prep.items[0].nombre) && prep.items[0].porQue === 'tendinopatía crónica',
+    '  con el por qué de ESE caso, que es lo que un fisio nuevo necesita leer');
+
+  // Sin elección de la IA, la sesión sale igual.
+  const s2 = armarSesionDetallada({ region: 'hombro', estrategia: 'carga_progresiva', ejercicios: [] });
+  ok(s2.bloques.find(b => b.id === 'preparacion').items.length > 0,
+    'y sin la IA la sesión sale con el catálogo: nunca queda sin preparación del tejido');
 }
 
 console.log(fallos === 0 ? '\n✅ bloques de sesión: todo pasa\n' : `\n❌ bloques de sesión: ${fallos} fallo(s)\n`);

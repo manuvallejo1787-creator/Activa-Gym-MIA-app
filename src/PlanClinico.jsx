@@ -122,20 +122,18 @@ export default function PlanClinico({
       {/* El informe del plan activo: razonamiento, criterios con umbral y cada
           ejercicio con su procedimiento. Va acá, junto al plan que ya existe,
           que es cuando se imprime para el paciente. */}
+      {/* ─── EL INFORME DEL SOCIO, CON LO QUE MANU DECIDA ─────────────────
+          Manu, 10/12: "No quiero que el pdf del socio reciba los ejercicios
+          detallados a menos que yo lo especifique y pueda editar."
+          El detalle del ejercicio —procedimiento, dosis, hasta dónde puede
+          doler, cómo progresa— es el protocolo del centro. Iba impreso en
+          cada plan: se regalaba con cada entrega. Ahora va APAGADO, se
+          enciende con un tilde, y hay una nota que Manu escribe para ese
+          socio y se imprime arriba del plan. */}
       {activo && (
-        <button onClick={() => {
-          const html = informeRehabHTML({
-            paciente, evaluacion: ultimaEval,
-            analisis: activo.propuesta_ia?.analisis || null,
-            criterios: [], programa: activo,
-            evaluador: ultimaEval?.evaluador || '',
-          });
-          const w = window.open('', '_blank');
-          if (!w) { alert('El navegador bloqueó la ventana del informe. Habilitá las ventanas emergentes para este sitio.'); return; }
-          w.document.write(html); w.document.close();
-        }} style={{ ...fs.btnG, fontSize: 11, marginBottom: 10 }}>
-          🖨 Informe del plan {activo.propuesta_ia?.analisis ? '(con el razonamiento clínico)' : ''}
-        </button>
+        <Limite nombre="Informe para el socio" quePasa="El plan sigue guardado.">
+          <InformeDelSocio plan={activo} paciente={paciente} evaluacion={ultimaEval} fs={fs} />
+        </Limite>
       )}
 
       {/* ── LOS DOS DOCUMENTOS DE ENTREGA ────────────────────────────────
@@ -225,6 +223,80 @@ export default function PlanClinico({
 // El rango de EVA de la fase está visible en cada sesión, no escondido en la
 // definición de la fase: cuando abrís la que toca, el techo está a la vista.
 // ═══════════════════════════════════════════════════════════════════════════
+// ─── INFORME PARA EL SOCIO ────────────────────────────────────────────────
+// Dos decisiones antes de imprimir: si van los ejercicios detallados y qué
+// le quiere decir Manu a este socio. Las dos son suyas, no del sistema.
+function InformeDelSocio({ plan, paciente, evaluacion, fs }) {
+  const [conEjercicios, setConEjercicios] = useState(false);
+  const [nota, setNota] = useState('');
+  const [abierto, setAbierto] = useState(false);
+
+  const cuantos = (plan.fases_detalle || [])
+    .reduce((n, r) => n + (r.fases || []).reduce((m, f) => m + (f.ejercicios || []).length, 0), 0);
+
+  const imprimir = () => {
+    const html = informeRehabHTML({
+      paciente, evaluacion,
+      analisis: plan.propuesta_ia?.analisis || null,
+      criterios: [], programa: plan,
+      evaluador: evaluacion?.evaluador || '',
+      incluirEjercicios: conEjercicios,
+      notaParaElSocio: nota,
+    });
+    const w = window.open('', '_blank');
+    if (!w) { alert('El navegador bloqueó la ventana del informe. Habilitá las ventanas emergentes para este sitio.'); return; }
+    w.document.write(html); w.document.close();
+  };
+
+  return (
+    <div style={{ background: WH, border: `1px solid ${GL}`, borderRadius: 9, padding: 12, marginBottom: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 12, fontWeight: 800 }}>
+          Informe para el socio
+          {plan.propuesta_ia?.analisis && (
+            <span style={{ fontSize: 10, color: GM, fontWeight: 600 }}> · incluye el razonamiento clínico</span>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button onClick={() => setAbierto(a => !a)} style={{ ...fs.btnG, fontSize: 10, padding: '4px 10px' }}>
+            {abierto ? 'Cerrar' : 'Qué incluye'}
+          </button>
+          <button onClick={imprimir} style={{ ...fs.btnNV, fontSize: 10, padding: '4px 10px' }}>Imprimir</button>
+        </div>
+      </div>
+
+      {/* El estado, siempre a la vista: que nunca se imprima el detalle sin
+          que Manu lo sepa. */}
+      <div style={{ fontSize: 10, color: conEjercicios ? '#B45309' : GM, marginTop: 6, lineHeight: 1.45 }}>
+        {conEjercicios
+          ? `Va a incluir los ${cuantos} ejercicios con su procedimiento, dosis y umbral de dolor. Es el protocolo del centro: se entrega sólo si querés que el socio se lo lleve.`
+          : `Sin los ejercicios detallados. El socio recibe sus fases, objetivos y criterios; el detalle del ejercicio se da en la sesión.`}
+      </div>
+
+      {abierto && (
+        <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px dashed ${GL}` }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer', marginBottom: 10 }}>
+            <input type="checkbox" checked={conEjercicios}
+              onChange={e => setConEjercicios(e.target.checked)} style={{ marginTop: 2 }} />
+            <span style={{ fontSize: 11, color: GD, lineHeight: 1.45 }}>
+              Incluir los {cuantos} ejercicios detallados
+              <span style={{ color: GM }}> — con cómo se hace cada uno, su dosis, hasta dónde puede
+              doler, cómo progresa y a qué regresa si no lo tolera.</span>
+            </span>
+          </label>
+          <div>
+            <span style={{ ...fs.lbl, fontSize: 9 }}>Nota para este socio (se imprime arriba del plan)</span>
+            <textarea value={nota} onChange={e => setNota(e.target.value)} rows={3}
+              placeholder="Lo que querés que lea primero: qué esperar, qué no hacer, cuándo volver."
+              style={{ border: `1px solid ${GL}`, borderRadius: 6, padding: '7px 9px', fontSize: 11,
+                width: '100%', boxSizing: 'border-box', fontFamily: 'Arial,sans-serif', resize: 'vertical' }} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function GrillaSesiones({ plan, sesionesHechas = [], onGuardar, fs }) {
   // El guardado podía fallar sin que nadie se enterara: la promesa se
   // rechazaba y no la agarraba nadie. Ahora el botón dice qué pasó.

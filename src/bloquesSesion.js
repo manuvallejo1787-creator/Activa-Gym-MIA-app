@@ -217,6 +217,15 @@ export function dosisEnPalabras(dosis) {
 //
 // Esto es para que Manu lo edite: es su criterio clínico, no el mío. Está en
 // un solo lugar y con la estructura ya armada.
+//
+// SON 110: 36 de terapia manual, 10 de IASTM, 34 de estiramientos asistidos y
+// 30 de relajación. (En el commit del 10/12 escribí 128, que era un número
+// que no conté: lo corrijo acá, y el arnés cuenta el total de verdad.)
+//
+// DEUDA: viven en un archivo de CÓDIGO, así que Manu no las puede editar sin
+// pedírmelo. Eso rompe su propia norma — "completamente editable" — y la rompí
+// yo al escribirlas acá. Tienen que mudarse a la base con este archivo como
+// semilla, y una pantalla para editarlas.
 const TODAS = ['proteccion', 'carga_progresiva', 'retorno_funcion'];
 const T = (nombre, como, estructura, en = TODAS, tipo = 'manual') =>
   ({ nombre, como, estructura, en, tipo });
@@ -414,6 +423,40 @@ export const TECNICAS = {
   },
 };
 
+// EL ID DE UNA TÉCNICA. Una sola función lo produce, y la usan tanto el
+// armador de la sesión como el texto que se le manda a la IA: si cada uno
+// armara el id a su manera, la IA elegiría técnicas que la pantalla no
+// encuentra. Ya pasó con las fases.
+export function idTecnica(region, bloqueId, i) {
+  return `tec_${region}_${bloqueId}_${i}`;
+}
+
+// El catálogo de técnicas de una región, con sus ids, listo para ponerlo en
+// el pedido a la IA. Sin esto la IA no puede elegir terapia manual: no sabe
+// qué hay.
+export function catalogoParaPrompt(region) {
+  const porRegion = TECNICAS[region];
+  if (!porRegion) return null;
+  const salida = {};
+  for (const bloqueId of ['preparacion', 'estiramientos', 'relajacion']) {
+    salida[bloqueId] = (porRegion[bloqueId] || []).map((t, i) => ({
+      id: idTecnica(region, bloqueId, i),
+      nombre: t.nombre, tipo: t.tipo, estructura: t.estructura,
+      fases: t.en,
+    }));
+  }
+  return salida;
+}
+
+// Una técnica por su id, para resolver lo que la IA eligió.
+export function tecnicaPorId(id) {
+  const m = /^tec_(.+)_(preparacion|estiramientos|relajacion)_(\d+)$/.exec(String(id || ''));
+  if (!m) return null;
+  const [, region, bloqueId, i] = m;
+  const t = TECNICAS[region]?.[bloqueId]?.[Number(i)];
+  return t ? { ...t, id, region, bloque: bloqueId } : null;
+}
+
 // Las técnicas de un bloque para una región y una estrategia. Devuelve
 // también por qué no hay, cuando no hay: una lista vacía sin explicación es
 // lo que hacía que el fisio no supiera si faltaba el dato o el sistema.
@@ -500,7 +543,14 @@ export function clasificarEjercicios(ejercicios = []) {
 //   · nada, porque el bloque no corresponde a esa fase (carga en protección)
 // Los tres se informan distinto. Un bloque vacío sin explicación fue la mitad
 // del problema de esta semana.
-export function armarSesionDetallada({ region, estrategia, ejercicios = [], maxPorBloque = 4 }) {
+export function armarSesionDetallada({
+  region, estrategia, ejercicios = [], maxPorBloque = 4,
+  // Lo que la IA eligió para ESTE caso: una lista de { bloque, id, por_que }.
+  // Cuando viene, manda sobre el catálogo por defecto — que es el sentido de
+  // que la IA piense la sesión bloque por bloque en lugar de tirar una lista
+  // plana. Cuando no viene, la sesión sale igual con el catálogo.
+  tecnicasElegidas = null,
+}) {
   exigirEstrategia(estrategia);
   const { porBloque, sinClasificar } = clasificarEjercicios(ejercicios);
   const avisos = [];
@@ -518,13 +568,27 @@ export function armarSesionDetallada({ region, estrategia, ejercicios = [], maxP
     // se deriva de la región, el bloque y su posición — estable mientras no
     // se reordene el catálogo, que es un archivo que se edita a mano y a
     // conciencia.
-    const items = t.desdeEjercicios
+    // Lo que la IA eligió para este bloque, si eligió algo.
+    const elegidas = (tecnicasElegidas || [])
+      .filter(x => x.bloque === b.id)
+      .map(x => ({ ...tecnicaPorId(x.id), porQue: x.por_que || x.porQue || '' }))
+      .filter(x => x.nombre);
+
+    const items = elegidas.length && !t.desdeEjercicios
+      ? elegidas.slice(0, maxPorBloque).map(x => ({
+          id: x.id, nombre: x.nombre, origen: x.tipo,
+          como: x.como, estructura: x.estructura, porQue: x.porQue, elegidaPorIA: true }))
+      : t.desdeEjercicios
       ? (porBloque[b.id] || []).slice(0, maxPorBloque).map((e, i) => ({
           id: e.id || `ej_${region}_${b.id}_${i}`,
           nombre: e.nombre, origen: 'ejercicio',
           detalle: e.param || '', clasificado: e.clasificado }))
-      : t.tecnicas.slice(0, maxPorBloque).map((x, i) => ({
-          id: `tec_${region}_${b.id}_${i}`,
+      : t.tecnicas.slice(0, maxPorBloque).map((x) => ({
+          // El id sale de la POSICIÓN EN EL CATÁLOGO, no del orden filtrado:
+          // si saliera del filtrado, la misma técnica tendría un id distinto
+          // en protección que en carga progresiva y lo que la IA eligió no se
+          // encontraría.
+          id: idTecnica(region, b.id, (TECNICAS[region]?.[b.id] || []).indexOf(x)),
           nombre: x.nombre, origen: x.tipo, como: x.como, estructura: x.estructura }));
 
     return {

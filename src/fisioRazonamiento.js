@@ -38,6 +38,11 @@ import { REGIONES, REHAB_DB, FASES_REHAB } from "./rehabDB.js";
 import { METRICAS, EJES, DIRECCION_ESCALA, medicionesQuePide } from "./fisioCriterios.js";
 import { ESTRATEGIA, ORDEN_ESTRATEGIA, esEstrategia, esNegocio, etiqueta, claveCatalogo } from "./fases.js";
 import { DOSIS_FASE } from "./planClinicoMotor.js";
+// Los bloques de la sesión y el catálogo de técnicas: la IA tiene que saber
+// que una sesión son bloques en orden y qué técnica hay disponible en cada
+// uno. Sin esto devolvía una lista plana de ejercicios, que es de lo que se
+// quejó Manu.
+import { BLOQUES, BLOQUE, catalogoParaPrompt, tecnicaPorId, bloqueDeEjercicio } from "./bloquesSesion.js";
 
 // Las fases clínicas de rehabilitación. NO son las del Método Activa Integra.
 // Manu fue explícito: "criterios de avance de fases (no del método activa
@@ -860,6 +865,9 @@ Eso quiere decir, por cada fase de cada región:
      por criterios medidos; la etapa cambia por tolerancia de la semana.
   B) elegir qué ejercicios de la biblioteca van en cada etapa, para ESTE caso
   C) prescribir la DOSIS de cada uno, y cómo progresa y cómo regresa
+  D) armar la SESIÓN por dentro: a qué bloque va cada ejercicio, y qué técnica
+     manual, de IASTM, de estiramiento asistido y de relajación se usa en esta
+     región y esta fase, elegidas del catálogo que te paso abajo.
 
 LO QUE NO TENÉS QUE HACER: proponer criterios de avance. Ya están fijados y te
 los paso abajo. Si los repetís o los cambiás, se descartan.
@@ -899,6 +907,38 @@ ${'='.repeat(70)}
 ${tablaBiblioteca(soloRegion ? [soloRegion] : regiones)}
 ${'='.repeat(70)}
 
+${'='.repeat(70)}
+LA SESIÓN POR DENTRO — LOS BLOQUES Y SU ORDEN
+${'='.repeat(70)}
+Una sesión no es una lista de ejercicios: son bloques en orden, y cada bloque
+tiene su propia dosis, que YA ESTÁ FIJADA y NO la escribís vos.
+
+${BLOQUES.map(b => `${b.n}. ${b.nombre} — ${b.objetivo}${b.soloEn ? `  [sólo en: ${b.soloEn.join(', ')}]` : ''}`).join('\n')}
+
+A cada ejercicio que elijas de la biblioteca ponele su "bloque": "movilidad",
+"activacion" o "carga". Los otros tres bloques —preparación del tejido,
+estiramientos asistidos y relajación— NO se llenan con ejercicios: se llenan
+con las técnicas del catálogo de abajo.
+
+${'='.repeat(70)}
+CATÁLOGO DE TÉCNICAS MANUALES, IASTM, ESTIRAMIENTOS ASISTIDOS Y RELAJACIÓN
+${'='.repeat(70)}
+${(soloRegion ? [soloRegion] : regiones).map(reg => {
+  const cat = catalogoParaPrompt(reg);
+  if (!cat) return `${reg}: (sin técnicas cargadas)`;
+  return `REGIÓN ${reg.toUpperCase()}\n` + ['preparacion', 'estiramientos', 'relajacion'].map(bl =>
+    `  ${BLOQUE[bl].nombre}:\n` + (cat[bl] || []).map(t =>
+      `    ${t.id} · ${t.nombre}${t.tipo === 'iastm' ? ' [IASTM]' : ''} — sobre ${t.estructura} — fases: ${t.fases.join(', ')}`
+    ).join('\n')).join('\n');
+}).join('\n\n')}
+
+REGLA DEL CATÁLOGO DE TÉCNICAS (igual que la de la biblioteca)
+Usá el "id" EXACTO. No inventes técnicas: si falta una, ponela en
+"faltan_en_catalogo". Y respetá la columna "fases": una técnica que no está
+habilitada en esa fase no va. El IASTM no se ofrece en protección porque
+instrumentar un tejido agudo lo irrita.
+${'='.repeat(70)}
+
 REGLA DE LA BIBLIOTECA (no negociable)
 Cada ejercicio que elijas tiene que llevar el "id" exacto de la lista. Si el
 protocolo necesita algo que NO está, NO lo inventes: ponelo en
@@ -923,6 +963,7 @@ Respondé ÚNICAMENTE con este JSON:
               "ejercicios": [
                 {
                   "id": "el id EXACTO de la biblioteca",
+                  "bloque": "movilidad" | "activacion" | "carga",
                   "para_que": "qué busca en ESTE paciente, 1 línea. NO describas cómo se hace: el procedimiento sale de la biblioteca",
                   "dosis": {
                     "series": número,
@@ -938,12 +979,20 @@ Respondé ÚNICAMENTE con este JSON:
               ]
             }
           ],
+          "tecnicas": [
+            {
+              "bloque": "preparacion" | "estiramientos" | "relajacion",
+              "id": "el id EXACTO del catálogo de técnicas",
+              "por_que": "por qué ESTA técnica en este caso, 1 línea. No describas cómo se hace: eso ya está en el catálogo"
+            }
+          ],
           "porque_estas_etapas": "1-2 líneas: por qué ese reparto en esta fase de esta región"
         }
       ]
     }
   ],
   "faltan_en_biblioteca": [ { "nombre": "...", "para_que": "...", "region": "...", "fase": "..." } ],
+  "faltan_en_catalogo": [ { "nombre": "...", "bloque": "...", "para_que": "...", "region": "..." } ],
   "educacion_paciente": ["qué tiene que entender el paciente, en lenguaje de paciente"],
   "dosis_fuera_de_sesion": "qué hace entre sesiones, y qué exposición tiene que bajar",
   "razonamiento": "por qué estas elecciones y no otras, 3-4 líneas apoyadas en el análisis"
@@ -963,6 +1012,11 @@ contrario de lo que buscás:
 
 Entre 1 y 3 etapas por fase, y entre 3 y 6 ejercicios por etapa. No repitas
 los criterios: ya están fijados arriba.
+
+Entre 2 y 4 técnicas por bloque, en "tecnicas", y al menos una por cada uno de
+los tres bloques que corresponden a esa fase. Un bloque sin técnicas deja al
+fisio de la sala sin saber con qué preparar el tejido, que es exactamente lo
+que estamos arreglando.
 
 LA REGLA DE PROTOCOLOS CLAROS DE TERAPIA
 Una sesión sirve si un fisio que no estuvo en la evaluación la puede dar sin
@@ -1049,8 +1103,44 @@ export function fusionarPlanConIA(plan, salida, regiones = [], soloRegion = null
             progresaSi: e.progresa_si || '',
             regresaA: e.regresa_a || '',
             notas: e.nota || '',
+            // A QUÉ BLOQUE DE LA SESIÓN VA (10/12/2026)
+            // Si la IA lo declara, manda. Si no, lo resuelve la regla de
+            // palabra, que es la que ya reparte el catálogo viejo: así un plan
+            // enriquecido antes de hoy también sale ordenado en bloques.
+            bloque: ['movilidad', 'activacion', 'carga'].includes(e.bloque)
+              ? e.bloque
+              : bloqueDeEjercicio(cat?.nombre || e.id),
+            bloqueDeclarado: ['movilidad', 'activacion', 'carga'].includes(e.bloque),
           };
         }).filter(Boolean);
+
+        // ─── LAS TÉCNICAS QUE LA IA ELIGIÓ PARA ESTA FASE ────────────────
+        // Preparación del tejido, estiramientos asistidos y relajación. Se
+        // validan contra el catálogo igual que los ejercicios: una técnica
+        // inventada es una indicación que el fisio de la sala no puede dar.
+        // Y se valida la FASE: el IASTM no va en protección, y si la IA lo
+        // propone ahí se descarta con aviso en lugar de pasar.
+        const tecnicas = (fia.tecnicas || []).map(t => {
+          const real = tecnicaPorId(t.id);
+          if (!real) {
+            fantasmas.push({ id: t.id, region: d.region, fase: f.fase, tipo: 'tecnica' });
+            return null;
+          }
+          if (!real.en.includes(f.fase)) {
+            avisos.push(`${d.region} / ${f.fase}: la IA propuso "${real.nombre}", que no está habilitada en esa fase. Se descartó.`);
+            return null;
+          }
+          return { bloque: real.bloque, id: t.id, por_que: t.por_que || '' };
+        }).filter(Boolean);
+
+        // Un bloque sin técnica deja al fisio de la sala sin saber con qué
+        // preparar el tejido. Se avisa, y la sesión cae al catálogo por
+        // defecto: no queda vacía.
+        ['preparacion', 'estiramientos', 'relajacion'].forEach(bl => {
+          if (!tecnicas.some(t => t.bloque === bl)) {
+            avisos.push(`${d.region} / ${f.fase}: la IA no eligió técnica de ${BLOQUE[bl].nombre.toLowerCase()}. Ese bloque sale con el catálogo por defecto.`);
+          }
+        });
 
         // Los criterios de ESTA fase de ESTA región salen del paso 1.
         const crsDelPaso1 = validacion
@@ -1061,12 +1151,20 @@ export function fusionarPlanConIA(plan, salida, regiones = [], soloRegion = null
         // vacía: una fase sin ejercicios no se puede dar en sala.
         if (!ejercicios.length) {
           avisos.push(`${d.region} / ${f.fase}: ningún ejercicio de la IA era válido, queda lo del catálogo`);
-          return { ...f, criterios: crsDelPaso1 || f.criterios_medibles || [], porque: fia.porque_estas_etapas || fia.porque_estos_ejercicios || '' };
+          // Las técnicas SÍ se conservan aunque los ejercicios se hayan caído:
+          // son dos listas independientes y validadas por separado. Perderlas
+          // acá dejaba la fase sin preparación del tejido por un id de
+          // ejercicio mal escrito, que es castigar un bloque por el error de
+          // otro.
+          return { ...f, tecnicas,
+            criterios: crsDelPaso1 || f.criterios_medibles || [],
+            porque: fia.porque_estas_etapas || fia.porque_estos_ejercicios || '' };
         }
         cambios++;
         return {
           ...f,
           ejercicios,
+          tecnicas,
           // Las frases del motor se conservan en `criterios_texto`: son el
           // respaldo legible si alguien borra los criterios medibles, y es lo
           // que la pantalla venía mostrando.

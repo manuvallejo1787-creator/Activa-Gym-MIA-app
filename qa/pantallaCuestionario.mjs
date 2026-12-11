@@ -9,7 +9,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToString } from 'react-dom/server';
 import React from 'react';
-import { CUESTIONARIOS } from '../src/cuestionarios.js';
+import { CUESTIONARIOS, ESCALA } from '../src/cuestionarios.js';
 
 let fallos = 0;
 const ok = (c, d) => { if (!c) { console.log('  ✗ ' + d); fallos++; } else console.log('  ✓ ' + d); };
@@ -38,8 +38,19 @@ for (const [clave, c] of Object.entries(CUESTIONARIOS)) {
   ok(faltantes.length === 0,
     `  y SUS ${c.items.length} PREGUNTAS ESTÁN EN PANTALLA (faltan: ${faltantes.length})`);
   // Y cada una con su escala de respuesta cargable, no un campo libre.
-  ok((r.html.match(/<option/g) || []).length >= c.items.length,
-    `  cada pregunta con sus opciones para responder`);
+  // LAS PUNTUACIONES POSIBLES CON SU SIGNIFICADO, A LA VISTA (10/12/2026)
+  // Manu: "que aparezcan las preguntas, las puntuaciones posibles con sus
+  // significados (…) todo en la misma pantalla. Es una pérdida de tiempo
+  // andar buscando todo en otro sitio". Estaban en un desplegable: había que
+  // abrirlo para saber qué significaba cada número.
+  const esc0 = ESCALA[c.items[0].escala];
+  ok(!/<select/.test(r.html),
+    `  SIN desplegables: la escala no se esconde detrás de un clic`);
+  ok((r.html.match(/<button/g) || []).length >= c.items.length * esc0.opciones.length,
+    `  cada pregunta con sus ${esc0.opciones.length} opciones como botones visibles`);
+  // Y el SIGNIFICADO de cada puntuación, no sólo el número.
+  ok(esc0.opciones.every(o => r.html.includes(o.label)),
+    `  y el significado de cada puntuación escrito al lado del número (${esc0.opciones.map(o => o.v + '=' + o.label).join(', ')})`);
   ok(r.html.includes('Sin puntaje'),
     `  y sin responder nada dice "Sin puntaje", no un número`);
 }
