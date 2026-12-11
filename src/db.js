@@ -1582,3 +1582,75 @@ export function useBandasScreening(){
   },[])
   return estado
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LAS TÉCNICAS DE LA SESIÓN, EDITABLES  ·  11/12/2026
+// ═══════════════════════════════════════════════════════════════════════════
+// Manu: "incluilo como base de ejercicios en la pestaña de fisio. Pero que sea
+// editable."
+//
+// Las 110 técnicas vivían en un archivo de código, así que cada cambio suyo
+// pasaba por mí — lo contrario de poder delegar. Ahora viven en la base y el
+// archivo queda como semilla.
+//
+// LO QUE NO PUEDE PASAR: que la clínica deje de andar porque la tabla todavía
+// no existe, está vacía, o la consulta falla. En cualquiera de esos casos se
+// sigue con el catálogo del código y se dice de dónde salió. Un catálogo que
+// desaparece deja al fisio sin con qué preparar el tejido.
+export function useTecnicas(){
+  const [tecnicas,setTecnicas]=useState([])
+  const [loading,setLoading]=useState(true)
+  const [origen,setOrigen]=useState('codigo')
+  const [problema,setProblema]=useState(null)
+
+  const fetch=useCallback(async()=>{
+    if(!isSupabaseReady){setLoading(false);setOrigen('codigo');return}
+    try{
+      const{data,error}=await supabase.from('fisio_tecnicas').select('*')
+        .order('region').order('bloque').order('orden')
+      if(error)throw error
+      setTecnicas(data||[])
+      // Vacía NO es un error: es la tabla recién creada, antes de sembrarla.
+      setOrigen((data||[]).length?'base':'codigo')
+      setProblema(null)
+    }catch(e){
+      // La tabla puede no existir todavía. Eso no es una falla de la clínica.
+      const falta=/relation .* does not exist|schema cache|PGRST205/i.test(e.message||'')
+      setProblema(falta
+        ? 'La tabla de técnicas todavía no existe en la base. Se está usando el catálogo del código, que anda igual; para poder editarlas hay que crearla.'
+        : `No se pudieron leer las técnicas: ${e.message}. Se sigue con el catálogo del código.`)
+      setTecnicas([]);setOrigen('codigo')
+    }
+    finally{setLoading(false)}
+  },[])
+
+  useEffect(()=>{
+    fetch()
+    if(!isSupabaseReady)return
+    const ch=supabase.channel('tecn_'+Math.random().toString(36).slice(2,6))
+      .on('postgres_changes',{event:'*',schema:'public',table:'fisio_tecnicas'},()=>fetch())
+      .subscribe()
+    return()=>supabase.removeChannel(ch)
+  },[fetch])
+
+  const saveTecnica=useCallback(async(t)=>{
+    if(!isSupabaseReady)throw new Error('Sin conexión a la base: el cambio no se puede guardar.')
+    const fila={...t,updated_at:new Date().toISOString()}
+    const{error}=await supabase.from('fisio_tecnicas').upsert(fila,{onConflict:'id'})
+    if(error)throw new Error(explicarErrorDeGuardado(error,'fisio_tecnicas'))
+    await fetch()
+    return fila
+  },[fetch])
+
+  // Sembrar: vuelca el catálogo del código a la base, SIN pisar lo que Manu
+  // ya editó. Se usa una vez, cuando la tabla está vacía.
+  const sembrar=useCallback(async(filas)=>{
+    if(!isSupabaseReady)throw new Error('Sin conexión a la base.')
+    const{error}=await supabase.from('fisio_tecnicas').upsert(filas,{onConflict:'id',ignoreDuplicates:true})
+    if(error)throw new Error(explicarErrorDeGuardado(error,'fisio_tecnicas'))
+    await fetch()
+    return filas.length
+  },[fetch])
+
+  return{tecnicas,loading,origen,problema,saveTecnica,sembrar,refetch:fetch}
+}

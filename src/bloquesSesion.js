@@ -423,6 +423,47 @@ export const TECNICAS = {
   },
 };
 
+// ═══════════════════════════════════════════════════════════════════════════
+// EL CATÁLOGO QUE MANDA
+// ═══════════════════════════════════════════════════════════════════════════
+// `TECNICAS`, arriba, es la SEMILLA: el catálogo escrito en código. Desde el
+// 11/12 Manu puede editar las técnicas desde la app, y lo editado vive en la
+// base. La app carga la base al arrancar y la deja acá con `usarCatalogo`.
+//
+// Por qué un relevo en memoria y no una consulta por todos lados: este archivo
+// es puro —se prueba sin navegador y sin base— y lo usan el armador de la
+// sesión, el pedido a la IA y la hoja impresa. Si cada uno consultara la base
+// por su cuenta, tendríamos tres versiones del catálogo y un día no
+// coincidirían. Hay una sola fuente, y se cambia en un solo lugar.
+//
+// Si la base está vacía, no se puede leer, o la tabla todavía no existe, se
+// sigue con la semilla: nada se rompe mientras tanto.
+let _catalogo = null;        // lo que vino de la base, si vino algo
+let _origenCatalogo = 'codigo';
+
+export function usarCatalogo(porRegion) {
+  if (!porRegion || !Object.keys(porRegion).length) {
+    _catalogo = null; _origenCatalogo = 'codigo';
+    return { origen: 'codigo', tecnicas: contarTecnicas(TECNICAS) };
+  }
+  _catalogo = porRegion; _origenCatalogo = 'base';
+  return { origen: 'base', tecnicas: contarTecnicas(porRegion) };
+}
+
+export function catalogoVigente() { return _catalogo || TECNICAS; }
+export function origenDelCatalogo() { return _origenCatalogo; }
+export function contarTecnicas(cat = catalogoVigente()) {
+  return Object.values(cat).reduce((n, bl) =>
+    n + Object.values(bl).reduce((m, arr) => m + (arr || []).length, 0), 0);
+}
+
+// Cada técnica de la base trae su propio id, estable aunque Manu reordene o
+// borre. Las de la semilla no: el suyo sale de la posición, que es estable
+// mientras el archivo no se reordene, y se reordena a mano y a conciencia.
+function idDe(region, bloqueId, t, i) {
+  return t?.id || idTecnica(region, bloqueId, i);
+}
+
 // EL ID DE UNA TÉCNICA. Una sola función lo produce, y la usan tanto el
 // armador de la sesión como el texto que se le manda a la IA: si cada uno
 // armara el id a su manera, la IA elegiría técnicas que la pantalla no
@@ -435,12 +476,12 @@ export function idTecnica(region, bloqueId, i) {
 // el pedido a la IA. Sin esto la IA no puede elegir terapia manual: no sabe
 // qué hay.
 export function catalogoParaPrompt(region) {
-  const porRegion = TECNICAS[region];
+  const porRegion = catalogoVigente()[region];
   if (!porRegion) return null;
   const salida = {};
   for (const bloqueId of ['preparacion', 'estiramientos', 'relajacion']) {
     salida[bloqueId] = (porRegion[bloqueId] || []).map((t, i) => ({
-      id: idTecnica(region, bloqueId, i),
+      id: idDe(region, bloqueId, t, i),
       nombre: t.nombre, tipo: t.tipo, estructura: t.estructura,
       fases: t.en,
     }));
@@ -450,11 +491,18 @@ export function catalogoParaPrompt(region) {
 
 // Una técnica por su id, para resolver lo que la IA eligió.
 export function tecnicaPorId(id) {
-  const m = /^tec_(.+)_(preparacion|estiramientos|relajacion)_(\d+)$/.exec(String(id || ''));
-  if (!m) return null;
-  const [, region, bloqueId, i] = m;
-  const t = TECNICAS[region]?.[bloqueId]?.[Number(i)];
-  return t ? { ...t, id, region, bloque: bloqueId } : null;
+  if (!id) return null;
+  const cat = catalogoVigente();
+  // Primero por el id propio, que es el de las técnicas de la base. Una
+  // técnica editada o agregada por Manu sólo se encuentra así.
+  for (const [region, bloques] of Object.entries(cat)) {
+    for (const bloqueId of ['preparacion', 'estiramientos', 'relajacion']) {
+      const arr = bloques[bloqueId] || [];
+      const i = arr.findIndex((t, j) => idDe(region, bloqueId, t, j) === id);
+      if (i >= 0) return { ...arr[i], id, region, bloque: bloqueId };
+    }
+  }
+  return null;
 }
 
 // Las técnicas de un bloque para una región y una estrategia. Devuelve
@@ -462,7 +510,7 @@ export function tecnicaPorId(id) {
 // lo que hacía que el fisio no supiera si faltaba el dato o el sistema.
 export function tecnicasDe(region, bloqueId, estrategia) {
   exigirEstrategia(estrategia);
-  const porRegion = TECNICAS[region];
+  const porRegion = catalogoVigente()[region];
   if (!porRegion) {
     return { tecnicas: [], motivo: `Todavía no hay técnicas cargadas para la región "${region}". Se cargan en bloquesSesion.js, una sola vez, y quedan para todos los pacientes.` };
   }
@@ -587,18 +635,23 @@ export function armarSesionDetallada({
           // El id sale de la POSICIÓN EN EL CATÁLOGO, no del orden filtrado:
           // si saliera del filtrado, la misma técnica tendría un id distinto
           // en protección que en carga progresiva y lo que la IA eligió no se
-          // encontraría.
-          id: idTecnica(region, b.id, (TECNICAS[region]?.[b.id] || []).indexOf(x)),
+          // encontraría. Una técnica de la base trae el suyo propio.
+          id: idDe(region, b.id, x, (catalogoVigente()[region]?.[b.id] || []).indexOf(x)),
           nombre: x.nombre, origen: x.tipo, como: x.como, estructura: x.estructura }));
 
     return {
       ...b, dosis, noCorresponde: !!noCorresponde,
       dosisEnPalabras: dosisEnPalabras(dosis),
       items,
-      // El por qué, cuando el bloque viene sin nada.
+      // El por qué, cuando el bloque viene sin nada. Tiene que decirle al
+      // fisio qué hacer, no de dónde sale el contenido por dentro: en la hoja
+      // impresa se leía "este bloque se llena con el catálogo de ejercicios",
+      // que es una explicación para mí, no para quien está en la sala.
       vacioPorque: items.length ? null
         : noCorresponde ? motivoDosis
-        : (t.motivo || `No hay contenido cargado para ${b.nombre} en ${region}.`),
+        : t.desdeEjercicios
+          ? `El plan no prescribió ejercicios de ${b.nombre.toLowerCase()} para esta fase. Se agregan desde el plan, en la fase correspondiente.`
+          : (t.motivo || `No hay técnicas cargadas de ${b.nombre.toLowerCase()} para ${region}.`),
     };
   });
 

@@ -5,10 +5,12 @@ import { FASES_METODO, generarCriteriosPersonalizados, checkCriteriosAvance, get
 import PoseROM from "./PoseROM.jsx";
 import { getPrintCSS } from "./printStyles.js";
 import DateInput from "./DateInput.jsx";
-import { useFisioPacientes, useSesionesClinicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId, useIncidencias} from "./db.js";
+import { useFisioPacientes, useSesionesClinicas,useTecnicas, useTodasSesionesClinicas, useCriteriosAvanceTemplate, usePlanesClinicos, genId, useIncidencias} from "./db.js";
 import PlanClinico from "./PlanClinico.jsx";
 import { HistorialTratamientos, TratamientoAbierto, EjecutarSesion } from "./Tratamiento.jsx";
+import { usarCatalogo } from "./bloquesSesion.js";
 import { Cuestionario } from "./Cuestionario.jsx";
+import BaseTecnicas, { catalogoDesdeFilas } from "./BaseTecnicas.jsx";
 import { cuestionariosDe, puntuar } from "./cuestionarios.js";
 import { prescripcionDeHoy, PROT_SESION, generarSesionClinica, tipoItemRehab } from "./planClinicoMotor.js";
 import { normalizarEstrategia } from "./fases.js";
@@ -327,6 +329,17 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
   // (historial, tratamiento y la sesión que se está dando), así que se levanta
   // acá una sola vez en lugar de abrir tres suscripciones a la misma tabla.
   const { sesiones: sesionesPacActual, saveSesion: saveSesionClinica } = useSesionesClinicas(currentPac?.id||null);
+  // LAS TÉCNICAS EDITABLES (11/12/2026)
+  // Lo que Manu edita en la base reemplaza al catálogo del código para TODO el
+  // sistema: el armador de la sesión, el pedido a la IA y la hoja impresa. El
+  // relevo se hace en un solo lugar, acá, para que no haya tres versiones del
+  // catálogo conviviendo. Si la base está vacía o no se puede leer, se sigue
+  // con el código y la clínica no se entera.
+  const { tecnicas: tecnicasBase, origen: origenTecnicas, problema: problemaTecnicas,
+          saveTecnica, sembrar: sembrarTecnicas } = useTecnicas();
+  useEffect(()=>{
+    usarCatalogo(origenTecnicas==='base'?catalogoDesdeFilas(tecnicasBase):null);
+  },[tecnicasBase,origenTecnicas]);
   // La última evaluación del paciente, que es de donde el razonador clínico
   // saca TODO lo que sabe del caso: las 62 pruebas con su sensibilidad y
   // especificidad, DN4, ROM contra normas, dinamometría, escalas, ocupación y
@@ -479,6 +492,10 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
             // La sesión ya no se registra sola: se entra por el paciente, se abre su
             // tratamiento y se da la sesión que toca. Ese es el recorrido lineal.
             {icon:'📝',label:'Dar una sesión',sub:'Entrá por el paciente y su tratamiento',action:()=>setView('pacientes'),color:'#0F766E'},
+            // La base de técnicas: terapia manual, IASTM, estiramientos
+            // asistidos y relajación. Hasta el 11/12 vivía en el código y Manu
+            // no la podía tocar.
+            {icon:'🖐️',label:'Base de técnicas',sub:'Terapia manual, IASTM, estiramientos y relajación',action:()=>setView('base-tecnicas'),color:'#7C3AED'},
           ].map((c,i)=>(
             <div key={i} onClick={c.action} style={{...fs.card,cursor:'pointer',borderTop:`3px solid ${c.color}`,padding:'14px',textAlign:'center',marginBottom:0}}>
               <div style={{fontSize:26,marginBottom:6}}>{c.icon}</div>
@@ -2307,6 +2324,11 @@ export default function FisioActiva({ brand, gymClients=[], onUpdateGymClient, r
       sesiones={sesionesPacActual||[]}
       saveSesion={saveSesionClinica}
       onVolver={()=>{setSesionN(null);setView('tratamiento');}} />,
+    // La base de técnicas: componente de verdad, con sus propios hooks.
+    'base-tecnicas':<Limite nombre="Base de técnicas" quePasa="El resto de la clínica sigue andando con el catálogo del código.">
+      <BaseTecnicas tecnicas={tecnicasBase} origen={origenTecnicas} problema={problemaTecnicas}
+        saveTecnica={saveTecnica} sembrar={sembrarTecnicas} fs={fs} />
+    </Limite>,
     dashboard:Dashboard(),pacientes:PacientesView(),'ver-paciente':VerPaciente(),'nueva-eval':NuevaEval(),'ver-eval':VerEval(),
     kpis:KPIs(),protocolos:Protocolos(),altas:AltasCli(),
     reevals:<div style={{padding:'14px'}}><div style={{fontSize:14,fontWeight:700,marginBottom:12}}>Re-evaluaciones</div>{pacientes.filter(p=>p.evaluaciones.length>0).map(p=>{const l=p.evaluaciones[p.evaluaciones.length-1];return(<div key={p.id} style={{...fs.card,borderLeft:`4px solid ${AM}`,marginBottom:8}}><div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><div><div style={{fontSize:12,fontWeight:700}}>{p.nombre} {p.apellido}</div><div style={{fontSize:10,color:GM}}>Última eval.: {l?.fecha} · {FASES_BASE[l?.fase]?.badge}</div>{l?.objetivo&&<div style={{fontSize:10,color:TL}}>🎯 "{l.objetivo}"</div>}</div><button onClick={()=>{setCurrentPac(p);setCurrentEval({...emptyEval(),tipo:'reeval',region:p.region,objetivo:l?.objetivo||''});setEvalStep(0);setView('nueva-eval');}} style={{...fs.btnTL,fontSize:10,padding:'4px 10px'}}>Re-evaluar</button></div></div>);})}

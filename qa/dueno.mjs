@@ -137,6 +137,10 @@ console.log('\n3. LAS SEIS TABLAS — ninguna queda sin guarda');
     alimentos_custom:        'biblioteca de alimentos del centro',
     ia_conocimiento:         'base de conocimiento de la IA',
     rehab_ejercicios_custom: 'biblioteca de ejercicios de rehabilitación',
+    // Las técnicas de terapia manual, IASTM, estiramientos asistidos y
+    // relajación (11/12/2026). Es el protocolo del centro, no de un paciente:
+    // no hay dueño que verificar, y por eso va clasificada a mano acá.
+    fisio_tecnicas:          'base de técnicas de la sesión del centro',
   };
   const sinGuarda = [...tablas].filter(t => !conGuarda.has(t) && !SIN_DUENO[t]);
   ok(sinGuarda.length === 0,

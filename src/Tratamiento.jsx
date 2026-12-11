@@ -32,6 +32,7 @@ import {
   tratamientosDe, agendaDelPlan, sesionParaEjecutar, filaDeSesion,
 } from "./tratamiento.js";
 import { armarSesionDetallada } from "./bloquesSesion.js";
+import { hojaDeSesionHTML } from "./hojaSesion.js";
 import { etiquetaRegion } from "./fisioMedidas.js";
 import { IRRADIACION, IRRADIACION_LABEL } from "./fisioCriterios.js";
 
@@ -547,6 +548,17 @@ export function EjecutarSesion({
     return x;
   });
 
+  const imprimirHoja = () => {
+    const html = hojaDeSesionHTML({
+      paciente, plan: tratamiento?.plan || null, sesion: s, detallada,
+      evaluador: tratamiento?.plan?.evaluador || '',
+    });
+    if (!html) { setAviso({ mal: true, texto: 'No se pudo armar la hoja: falta la región o la fase del plan.' }); return; }
+    const w = window.open('', '_blank');
+    if (!w) { setAviso({ mal: true, texto: 'El navegador bloqueó la ventana de impresión. Habilitá las ventanas emergentes para este sitio.' }); return; }
+    w.document.write(html); w.document.close();
+  };
+
   const guardar = async () => {
     setAviso(null);
     const { fila, problemas, resumen } = filaDeSesion({
@@ -569,9 +581,17 @@ export function EjecutarSesion({
 
   return (
     <div style={{ padding: 14 }}>
-      <button onClick={onVolver} style={{ ...btn(GD), marginBottom: 12 }}>
-        ← Sesiones del tratamiento
-      </button>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        <button onClick={onVolver} style={btn(GD)}>← Sesiones del tratamiento</button>
+        {/* LA HOJA DE SESIÓN (11/12/2026)
+            Manu: "el papel que le das al fisio tiene que salir igual que la
+            pantalla". Sale de la MISMA función que dibuja los bloques acá, así
+            que no hay dos versiones de la sesión que se desincronicen.
+            Es el documento del CENTRO: trae el cómo de cada técnica, la dosis
+            de cada bloque y el techo de dolor. Es lo que hace que la sesión la
+            pueda dar alguien que no evaluó al paciente. */}
+        <button onClick={imprimirHoja} style={btn(NV)}>Imprimir la hoja de sesión</button>
+      </div>
 
       <div style={{ background: NV, borderRadius: 10, padding: '14px 16px', marginBottom: 12,
         borderLeft: `3px solid ${s.esReevaluacion ? MO : TL}` }}>
