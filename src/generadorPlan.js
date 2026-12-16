@@ -34,6 +34,8 @@ import { repartirPreventivos } from "./altaClinica.js";
 import { computarMetricas, CM_PATRONES, VIGENCIA_SCREENING_DIAS } from "./motor.js";
 
 // Bloques por fase del método (espejo de OBJS en App.jsx)
+import { soloPosibles } from './equipamiento.js';
+
 export const BLOQUES_POR_FASE = {
   restaura: ['movilidad', 'prev_rehab', 'propiocepcion', 'activacion', 'flex_recovery'],
   activa:   ['movilidad', 'activacion', 'fuerza', 'accesorios', 'cardio'],
@@ -412,6 +414,20 @@ export function generarPlanBase({
 }) {
   const avisos = [], bloqueantes = [], procedencia = [];
   const fase = cliente.nivel || 'activa';
+
+  // ── 0) LO QUE EL GYM NO TIENE, NO ENTRA ─────────────────────────────────
+  // Manu, 16/12. Antes el motor elegía sobre los 443 ejercicios del catálogo
+  // sin saber si el equipamiento existía, y proponía trineo, slackline y
+  // bastones nórdicos. Ahora lo primero que se hace es sacar lo que no se
+  // puede hacer acá, así TODO lo que sigue —el puntaje por déficit, el reparto
+  // por bloque, la rotación— trabaja sólo sobre lo posible.
+  // El descarte se informa: un ejercicio que desaparece en silencio no se
+  // puede auditar.
+  const { posibles: exsPosibles, descartados: exsImposibles } = soloPosibles(exs);
+  if (exsImposibles.length) {
+    procedencia.push(`Equipamiento: ${exsImposibles.length} de ${exs.length} ejercicios quedaron afuera por falta de equipamiento en el gym.`);
+  }
+  exs = exsPosibles;
 
   // ── 1) Métricas y déficits desde la evaluación ──────────────────────────
   const m = computarMetricas(cliente, { evaluacion, tests, incidencias, feedback });

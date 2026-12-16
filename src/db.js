@@ -1711,3 +1711,62 @@ export function useProtocolos(){
 
   return{protocolos,loading,origen,problema,saveProtocolo,sembrar,refetch:fetch}
 }
+
+// ── EL EQUIPAMIENTO DEL GYM ────────────────────────────────────────────────
+// Manu, 16/12: "que la IA quede actualizada si mañana se agrega algo".
+// Mismo patrón que las técnicas y los protocolos. Lo que sale de acá decide
+// qué ejercicios se le ofrecen al motor y a la IA, así que si la tabla no se
+// puede leer se sigue con la lista del código: quedarse sin equipamiento
+// disponible dejaría al gym sin poder armar ni un plan.
+export function useEquipamiento(){
+  const [equipamiento,setEquipamiento]=useState([])
+  const [loading,setLoading]=useState(true)
+  const [origen,setOrigen]=useState('codigo')
+  const [problema,setProblema]=useState(null)
+
+  const fetch=useCallback(async()=>{
+    if(!isSupabaseReady){setLoading(false);setOrigen('codigo');return}
+    try{
+      const{data,error}=await supabase.from('gym_equipamiento').select('*').order('orden')
+      if(error)throw error
+      setEquipamiento(data||[])
+      setOrigen((data||[]).length?'base':'codigo')
+      setProblema(null)
+    }catch(e){
+      const falta=/relation .* does not exist|schema cache|PGRST205/i.test(e.message||'')
+      setProblema(falta
+        ? 'La tabla de equipamiento todavía no existe en la base. Se está usando la lista del código, que anda igual; para poder editarla hay que crearla.'
+        : `No se pudo leer el equipamiento: ${e.message}. Se sigue con la lista del código.`)
+      setEquipamiento([]);setOrigen('codigo')
+    }
+    finally{setLoading(false)}
+  },[])
+
+  useEffect(()=>{
+    fetch()
+    if(!isSupabaseReady)return
+    const ch=supabase.channel('equip_'+Math.random().toString(36).slice(2,6))
+      .on('postgres_changes',{event:'*',schema:'public',table:'gym_equipamiento'},()=>fetch())
+      .subscribe()
+    return()=>supabase.removeChannel(ch)
+  },[fetch])
+
+  const saveEquipo=useCallback(async(e)=>{
+    if(!isSupabaseReady)throw new Error('Sin conexión a la base: el cambio no se puede guardar.')
+    const fila={...e,updated_at:new Date().toISOString()}
+    const{error}=await supabase.from('gym_equipamiento').upsert(fila,{onConflict:'id'})
+    if(error)throw new Error(explicarErrorDeGuardado(error,'gym_equipamiento'))
+    await fetch()
+    return fila
+  },[fetch])
+
+  const sembrarEquipamiento=useCallback(async(filas)=>{
+    if(!isSupabaseReady)throw new Error('Sin conexión a la base.')
+    const{error}=await supabase.from('gym_equipamiento').upsert(filas,{onConflict:'id',ignoreDuplicates:true})
+    if(error)throw new Error(explicarErrorDeGuardado(error,'gym_equipamiento'))
+    await fetch()
+    return filas.length
+  },[fetch])
+
+  return{equipamiento,loading,origen,problema,saveEquipo,sembrar:sembrarEquipamiento,refetch:fetch}
+}

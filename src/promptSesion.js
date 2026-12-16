@@ -54,6 +54,7 @@
 // prioridad declarada, y que todos los ejercicios lleguen.
 
 import { textoClinicoParaIA } from './altaClinica.js';
+import { soloPosibles } from './equipamiento.js';
 
 // Normalización para comparar nombres de ejercicios sin que las tildes
 // arruinen el match: la base mezcla "Bíceps" con "Biceps".
@@ -68,6 +69,11 @@ const norm = (s) => String(s || '')
 // marcados para que la IA los encuentre entre 434 líneas. No alcanza con que
 // estén presentes si quedan sepultados.
 export function listaEjerciciosIA(exs = [], destacar = []) {
+  // LO QUE EL GYM NO TIENE NO SE LE MUESTRA A LA IA. Es más seguro que
+  // pedírselo en el texto: un pedido se puede ignorar, una lista que no
+  // contiene el ejercicio no se puede desobedecer. Manu, 16/12.
+  const { posibles } = soloPosibles(exs || []);
+  exs = posibles;
   const porBloque = {};
   (exs || []).forEach(e => {
     if (!e || !e.id) return;

@@ -10,8 +10,10 @@ import { resumenClinico, bloquePreventivo } from "./altaClinica.js";
 import { ejerciciosDelPlan, sugerirPatronBloqueado } from "./rehabPuente.js";
 import { FASES_METODO, generarCriteriosPersonalizados, generarCriteriosAvancePersonalizados, checkCriteriosAvance, getSemaforoPorFase } from "./criterios.js";
 import { aNumero, aTexto, aGuardar, normalizarTipeo, avisoRango, calcularIMC } from "./num.js";
-import { useGymClients, useEjercicios, useFuerzaTests, usePlanesCliente, useRehabProtocolos, useGymPlanes, useIAConocimiento, useEjecucion, useCustomTests, useCentroConfig, useIncidencias, useFeedbackSesiones, useEjecucionCliente, useHoy, useSalaDatos, useCriteriosAvanceTemplate, useMetas, useBandasScreening, registrarCambioFase, usePlanesClinicos, genId } from "./db.js";
+import { useGymClients, useEjercicios, useFuerzaTests, usePlanesCliente, useRehabProtocolos, useGymPlanes, useIAConocimiento, useEjecucion, useCustomTests, useCentroConfig, useIncidencias, useFeedbackSesiones, useEjecucionCliente, useHoy, useSalaDatos, useCriteriosAvanceTemplate, useMetas, useBandasScreening, registrarCambioFase, usePlanesClinicos, useEquipamiento, genId } from "./db.js";
 import Nutricion from "./Nutricion.jsx";
+import BaseEquipamiento from "./BaseEquipamiento.jsx";
+import { usarEquipamiento } from "./equipamiento.js";
 import { AIGeneradorSesion, AIAnalisisEvaluacion } from "./AIActiva.jsx";
 import RielIncidencia from "./RielIncidencia.jsx";
 import { esPendiente, esVigente, etiquetaEstado, escalonDe, ordenarIncidencias } from "./incidencias.js";
@@ -3562,6 +3564,16 @@ export default function App(){
   },[tab]);
   // Ejercicios en tiempo real (Supabase) — seeded from DB0 on first run
   const { exs, saveEjercicio: dbSaveEjercicio, deleteEjercicio: dbDeleteEjercicio, setExs } = useEjercicios(DB0);
+  // ── EL EQUIPAMIENTO DEL GYM ─────────────────────────────────────────────
+  // Manu, 16/12. El relevo se hace UNA SOLA VEZ y acá: el motor
+  // (generarPlanBase) y el pedido a la IA (listaEjerciciosIA) leen los dos de
+  // src/equipamiento.js, así que si cada uno consultara por su cuenta un día
+  // no coincidirían y el plan diría una cosa y la IA otra.
+  const { equipamiento, origen: origenEquipamiento, problema: problemaEquipamiento,
+          saveEquipo, sembrar: sembrarEquipamiento } = useEquipamiento();
+  useEffect(()=>{
+    usarEquipamiento(origenEquipamiento==='base'?equipamiento:null);
+  },[equipamiento,origenEquipamiento]);
   // ── ESTADO DE PLAN SEMANAL ────────────────────────────────────────────────
   // El plan agrupa de 1 a 5 sesiones (días) que comparten cliente/fecha/plan.
   // Cada día = { id, obj, name, blocks, notas }. activeDia = día en edición.
@@ -5935,7 +5947,7 @@ export default function App(){
         </div>
       </div>
       <div style={{...s.tabBar,background:'#141414',borderBottomColor:brand.colorPrimary}}>
-        {[['hoy',`📍 Hoy${hoyCriticos>0?` (${hoyCriticos})`:''}`],['clientes',`👥 Clientes${clients.filter(c=>c.activo!==false).length>0?` (${clients.filter(c=>c.activo!==false).length})`:''}`,],['riel',`⚠️ Sala${incPendientes>0?` (${incPendientes})`:''}`],['session','🏗️ Constructor'],['fuerza','💪 Fuerza'],['nutricion','🥗 Nutrición'],['rehab','🩹 Rehab'],['fisio','🏥 FisioActiva'],['export','📤 Exportar'],['db','📚 Ejercicios'],['brand','🎨 Centro']].map(([k,lbl])=>(
+        {[['hoy',`📍 Hoy${hoyCriticos>0?` (${hoyCriticos})`:''}`],['clientes',`👥 Clientes${clients.filter(c=>c.activo!==false).length>0?` (${clients.filter(c=>c.activo!==false).length})`:''}`,],['riel',`⚠️ Sala${incPendientes>0?` (${incPendientes})`:''}`],['session','🏗️ Constructor'],['fuerza','💪 Fuerza'],['nutricion','🥗 Nutrición'],['rehab','🩹 Rehab'],['fisio','🏥 FisioActiva'],['export','📤 Exportar'],['db','📚 Ejercicios'],['equipo','🔧 Equipamiento'],['brand','🎨 Centro']].map(([k,lbl])=>(
           <button key={k} onClick={()=>setTab(k)} style={s.tb(tab===k,brand.colorPrimary)}>{lbl}</button>
         ))}
       </div>
@@ -6009,6 +6021,8 @@ export default function App(){
         />}
         {tab==='export'&&ExportTab()}
         {tab==='db'&&<DBTab exs={exs} dbSaveEjercicio={dbSaveEjercicio} dbDeleteEjercicio={dbDeleteEjercicio} brand={brand} s={s}/>}
+        {tab==='equipo'&&<BaseEquipamiento equipamiento={equipamiento} origen={origenEquipamiento}
+          problema={problemaEquipamiento} saveEquipo={saveEquipo} sembrar={sembrarEquipamiento} exs={exs}/>}
         {tab==='brand'&&<BrandingTab brand={brand} setBrand={setBrand} s={s}/>}
       </div>
       {rutinaVer&&<RutinaOverlay cliente={rutinaVer.cliente} plan={rutinaVer.plan} exs={exs} onCerrar={()=>setRutinaVer(null)}/>}

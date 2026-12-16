@@ -142,6 +142,7 @@ console.log('\n3. LAS SEIS TABLAS — ninguna queda sin guarda');
     // no hay dueño que verificar, y por eso va clasificada a mano acá.
     fisio_tecnicas:          'base de técnicas de la sesión del centro',
     fisio_protocolos:        'protocolos de rehabilitación por región y tejido del centro',
+    gym_equipamiento:        'qué equipamiento tiene el gym (lo mismo para todos los socios)',
   };
   const sinGuarda = [...tablas].filter(t => !conGuarda.has(t) && !SIN_DUENO[t]);
   ok(sinGuarda.length === 0,
