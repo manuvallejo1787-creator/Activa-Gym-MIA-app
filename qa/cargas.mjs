@@ -18,6 +18,7 @@
 import {
   CONFIANZA, confianzaDeTest, epley, pesoDesde1rm, e1rmDeTest, e1rmDeHistoria,
   e1rmPara, pctDe1rm, redondear, pesoParaSerie, convieneTestear, patronesSinTest,
+  PATRON_DEL_TEST, ASIMETRIA_CM,
 } from '../src/cargas.js';
 
 let fallos = 0;
@@ -160,31 +161,60 @@ console.log('\n5. El kilo que va en la planilla');
   ok(sinReps.kg === null, 'y sin repeticiones tampoco calcula');
 }
 
-console.log('\n6. No se testea sobre un patrón mal ejecutado');
+console.log('\n6. No se testea sobre un patrón mal ejecutado ni asimétrico');
 {
-  // Manu, 16/12: "la prioridad debe ser mejorarlos no testear sobre ellos".
+  // Manu, 16/12: "la pantalla de fuerza no puede permitir aplicar un test a
+  // alguien que tiene compensaciones marcadas o asimetrías grandes para el
+  // mismo. O al menos debe sugerir no hacerlo hasta no corregir la técnica."
   const calidad = [
-    { patron: 'Sentadilla', valor: 'No puede realizarlo' },
-    { patron: 'Empuje horizontal', valor: 'Correcto' },
-    { patron: 'Bisagra', valor: 'Compensación marcada' },
+    { patron: 'Sentadilla', valor: 'Compensaciones marcadas', puntos: 1 },
+    { patron: 'Bisagra de cadera', valor: 'Óptimo', puntos: 3 },
+    { patron: 'Sentadilla a una pierna', valor: 'Inestable derecho', puntos: 2, lado: 'derecho' },
   ];
-  const s = convieneTestear({ patron: 'Sentadilla', calidad });
-  ok(!s.testear, 'NO SE PIDE TEST de un patrón que no puede ejecutar');
-  ok(/compensación/i.test(s.motivo), 'y el motivo explica que mediría la compensación, no la fuerza');
-  ok(s.queHacerEnLugar && /enseñar/i.test(s.queHacerEnLugar),
-    'Y DICE QUÉ HACER EN SU LUGAR: no es un bloqueo administrativo, es una indicación');
+  const simetrico = { medido: true, difAntCm: 1.5, ladoCorto: 'derecho' };
+  const asimetrico = { medido: true, difAntCm: 6, ladoCorto: 'izquierdo' };
 
-  ok(!convieneTestear({ patron: 'Bisagra', calidad }).testear,
-    'la compensación marcada también frena el test');
-  ok(convieneTestear({ patron: 'Empuje horizontal', calidad }).testear,
-    'pero un patrón correcto se testea sin problema');
-  ok(convieneTestear({ patron: 'Tracción vertical', calidad }).testear,
-    'y un patrón que el screening no evaluó no se bloquea: no sabemos que esté mal');
-  ok(convieneTestear({}).testear, 'sin patrón no bloquea nada');
+  const sq = convieneTestear({ testId: 'squat', calidad, yBalance: simetrico });
+  ok(sq.nivel === 'advierte', 'LA COMPENSACIÓN MARCADA DESACONSEJA el test de sentadilla');
+  ok(!sq.testear, 'y lo dice como un no');
+  ok(/compensación/i.test(sq.motivo), 'con el motivo: mediría la compensación, no la fuerza');
+  ok(sq.queHacerEnLugar && /corregir la técnica/i.test(sq.queHacerEnLugar), 'Y QUÉ HACER EN SU LUGAR');
+  ok(sq.señales.length > 0, 'con las señales concretas que lo dispararon');
 
-  const sinTest = patronesSinTest(calidad);
-  ok(sinTest.length === 2, 'lista los 2 patrones que hoy no hay que testear');
-  ok(sinTest.every(p => p.patron && p.valor), 'con el patrón y lo que dijo el screening');
+  // La asimetría sola, sin compensación, también frena.
+  const dl = convieneTestear({ testId: 'deadlift', calidad, yBalance: asimetrico });
+  ok(dl.nivel === 'advierte', 'LA ASIMETRÍA SOLA TAMBIÉN DESACONSEJA, con la bisagra en óptimo');
+  ok(/asimetría/i.test(dl.motivo) && dl.motivo.includes('6'), 'y nombra los centímetros medidos');
+  ok(dl.motivo.includes(String(ASIMETRIA_CM)), 'y el umbral contra el que se compara');
+
+  const dlOk = convieneTestear({ testId: 'deadlift', calidad, yBalance: simetrico });
+  ok(dlOk.nivel === 'ok', 'con la bisagra óptima y sin asimetría, el peso muerto se testea');
+
+  // No puede ejecutar: eso bloquea, no advierte.
+  const noPuede = [{ patron: 'Sentadilla', valor: 'No puede realizarlo', puntos: 0 }];
+  const bloq = convieneTestear({ testId: 'squat', calidad: noPuede, yBalance: simetrico });
+  ok(bloq.nivel === 'bloquea', 'UN PATRÓN QUE NO PUEDE EJECUTAR BLOQUEA, no advierte');
+  ok(/no ejecuta/i.test(bloq.motivo), 'y el motivo lo dice');
+
+  // La asimetría del Y-Balance NO opina sobre tren superior: sería ruido.
+  const pm = convieneTestear({ testId: 'press_mil', calidad, yBalance: asimetrico });
+  ok(pm.nivel === 'ok', 'LA ASIMETRÍA DE PIERNAS NO FRENA UN PRESS MILITAR');
+  ok(pm.sinCobertura, 'pero se marca que este control no puede opinar sobre tren superior');
+  ok(/no mide ningún patrón de tren superior/.test(pm.nota || ''),
+    'Y SE DICE, en lugar de dar un visto bueno que no tiene con qué respaldar');
+
+  // Sin screening no se bloquea nada: no saber no es lo mismo que estar mal.
+  const vacio = convieneTestear({ testId: 'squat', calidad: [], yBalance: null });
+  ok(vacio.nivel === 'ok', 'sin screening cargado no se frena: no saber no es estar mal');
+
+  // El mapa cubre los 7 tests que la base usa de verdad.
+  ok(Object.keys(PATRON_DEL_TEST).length === 7, 'el mapa cubre los 7 tests reales');
+  ok(Object.values(PATRON_DEL_TEST).every(v => v.tren === 'inferior' || v.tren === 'superior'),
+    'y cada uno dice de qué tren es');
+
+  const lista = patronesSinTest(calidad);
+  ok(lista.length >= 1, 'lista los patrones que hoy no conviene testear');
+  ok(lista.every(p => p.nivel === 'bloquea' || p.nivel === 'advierte'), 'cada uno con su gravedad');
 }
 
 console.log('\n7. Epley va y vuelve');

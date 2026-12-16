@@ -21,7 +21,9 @@ import PanelVeredicto from "./PanelVeredicto.jsx";
 import { computarMetricas, evaluarAvance, adaptadorGym, resumenDeterminista,
          sellarMetodos, comparables, metodoDe,
          sintetizarScreening, sintetizarPrioridades,
-         bandaTexto, romPorClave, cualitativaPorClave } from "./motor.js";
+         bandaTexto, romPorClave, cualitativaPorClave,
+         calcCalidadMovimiento, calcYBalance } from "./motor.js";
+import { convieneTestear } from "./cargas.js";
 import { generarPlanBase, DIVISIONES, derivarPatronesDeficit } from "./generadorPlan.js";
 import { describirEjercicio } from "./descripciones.js";
 import Hoy from "./Hoy.jsx";
@@ -1295,6 +1297,24 @@ const FuerzaFormComp=({pac,editingTest,saveTest,onClose,allTests,brand,s})=>{
       peso_levantado:'',reps_realizadas:1,rm1_real:'',notas:'',evaluador:''};
     const [form,setF]=useState(()=>editingTest?{...editingTest}:{...emptyForm});
     const set=(k,v)=>setF(f=>({...f,[k]:v}));
+    // ── ¿CONVIENE TESTEAR ESTE PATRÓN EN ESTA PERSONA? ────────────────────
+    // Manu, 16/12: "la pantalla de fuerza no puede permitir aplicar un test a
+    // alguien que tiene compensaciones marcadas o asimetrías grandes para el
+    // mismo. O al menos debe sugerir no hacerlo hasta no corregir la técnica."
+    //
+    // Un test máximo sobre un patrón mal ejecutado no mide fuerza: mide hasta
+    // dónde aguanta la compensación, y pone la carga máxima justo donde está
+    // el déficit. Se recalcula con el test elegido, porque una compensación en
+    // la sentadilla no dice nada sobre un press militar.
+    const veredictoTest=useMemo(()=>{
+      const cm=calcCalidadMovimiento(pac?.screening||{});
+      const yb=calcYBalance(pac?.screening||{});
+      return convieneTestear({ testId:form.test_id, calidad:cm.detalle||[], yBalance:yb });
+    },[pac,form.test_id]);
+    // En 'advierte' se puede seguir, pero a propósito y dejando registro.
+    const [asumeRiesgo,setAsumeRiesgo]=useState(false);
+    useEffect(()=>{setAsumeRiesgo(false);},[form.test_id]);
+    const frenado=veredictoTest.nivel==='bloquea'||(veredictoTest.nivel==='advierte'&&!asumeRiesgo);
     const testsDisp=allTests||TESTS_FUERZA;
     const ti=testsDisp.find(t=>t.id===form.test_id)||TESTS_FUERZA.find(t=>t.id===form.test_id);
     // Pull-ups: base = peso corporal
@@ -1379,12 +1399,50 @@ const FuerzaFormComp=({pac,editingTest,saveTest,onClose,allTests,brand,s})=>{
               <div><span style={s.lbl}>Notas</span><input value={form.notas||''} onChange={e=>set('notas',e.target.value)} placeholder="Observaciones..." style={s.inp}/></div>
             </div>
           </div>
+          {veredictoTest.nivel!=='ok'&&(
+            <div style={{marginTop:12,borderRadius:8,padding:'10px 12px',lineHeight:1.5,
+              background:veredictoTest.nivel==='bloquea'?'#FEF2F2':'#FFFBEB',
+              border:`1px solid ${veredictoTest.nivel==='bloquea'?'#FCA5A5':'#FCD34D'}`}}>
+              <div style={{fontSize:12,fontWeight:800,color:veredictoTest.nivel==='bloquea'?'#991B1B':'#92400E'}}>
+                {veredictoTest.nivel==='bloquea'?'No se puede testear este patrón':'No conviene testear este patrón todavía'}
+              </div>
+              <div style={{fontSize:11,color:G4,marginTop:5}}>{veredictoTest.motivo}</div>
+              {veredictoTest.señales?.length>0&&(
+                <div style={{fontSize:10,color:G4,marginTop:6}}>
+                  {veredictoTest.señales.map((x,i)=><div key={i}>· {x}</div>)}
+                </div>
+              )}
+              <div style={{fontSize:11,color:G4,marginTop:6}}><strong>En su lugar:</strong> {veredictoTest.queHacerEnLugar}</div>
+              {veredictoTest.nivel==='advierte'&&(
+                <label style={{display:'flex',gap:7,alignItems:'flex-start',marginTop:9,fontSize:10.5,color:G4,cursor:'pointer'}}>
+                  <input type="checkbox" checked={asumeRiesgo} onChange={e=>setAsumeRiesgo(e.target.checked)} style={{marginTop:2}}/>
+                  <span>Lo hago igual. Queda anotado en el test que se hizo sobre un patrón marcado por el screening.</span>
+                </label>
+              )}
+            </div>
+          )}
+          {veredictoTest.nota&&(
+            <div style={{marginTop:10,fontSize:10,color:G3,lineHeight:1.45}}>{veredictoTest.nota}</div>
+          )}
           <button onClick={()=>{
+            if(frenado)return;
             const t=testsDisp.find(x=>x.id===form.test_id)||{nombre:form.test_id};
-            const toSave={...form,test_nombre:t.nombre||form.test_id,rm1_calculado:rm1c||null,nivel_resultado:niv?.label||null,formula:formulaSel};
+            // Si se testeó sobre un patrón marcado, queda escrito en el test:
+            // dentro de seis meses nadie se va a acordar, y ese 1RM hay que
+            // poder leerlo sabiendo sobre qué se midió.
+            const marca=veredictoTest.nivel==='advierte'
+              ? `[Testeado sobre patrón marcado por el screening: ${(veredictoTest.señales||[]).join('; ')}]`
+              : '';
+            const notas=[form.notas||'',marca].filter(Boolean).join(' ').trim();
+            const toSave={...form,notas,test_nombre:t.nombre||form.test_id,rm1_calculado:rm1c||null,nivel_resultado:niv?.label||null,formula:formulaSel};
             saveTest(toSave).then(()=>onClose()).catch(e=>alert('Error al guardar: '+e.message));
-          }} style={{...s.btnR,width:'100%',padding:'10px',marginTop:12,background:brand.colorPrimary}}>
-            💾 {editingTest?'Guardar cambios':'Guardar test'}
+          }} disabled={frenado}
+            title={frenado?(veredictoTest.motivo||''):''}
+            style={{...s.btnR,width:'100%',padding:'10px',marginTop:12,
+              background:frenado?G3:brand.colorPrimary,cursor:frenado?'not-allowed':'pointer',opacity:frenado?.6:1}}>
+            {veredictoTest.nivel==='bloquea'
+              ? '🚫 No se testea sobre un patrón que no se ejecuta'
+              : `💾 ${editingTest?'Guardar cambios':'Guardar test'}`}
           </button>
         </div>
       </div>

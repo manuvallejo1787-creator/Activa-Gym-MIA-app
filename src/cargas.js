@@ -252,35 +252,122 @@ export function pesoParaSerie({ test = null, historia = [], coeficiente = 1, rep
 // `calidad` son las filas del screening de calidad de movimiento:
 // { patron, valor }. Los valores que frenan el test son los que dicen que no
 // puede ejecutarlo o que lo ejecuta con compensación marcada.
-const NO_TESTEAR = /no puede realizarlo|compensaci[oó]n marcada|dolor al ejecutar|no lo ejecuta/i;
+// Qué patrón del screening gobierna cada test de fuerza. Sin este mapa la
+// pregunta "¿conviene testear?" no se puede contestar: una compensación en la
+// sentadilla no dice nada sobre un press militar.
+//
+// OJO, Y ES UN HUECO REAL: el screening de calidad de movimiento mide seis
+// patrones y NINGUNO es de tren superior. Así que para banca, press militar,
+// remo y dominadas este control no puede opinar — y lo dice, en lugar de dar
+// un visto bueno que no tiene con qué respaldar.
+export const PATRON_DEL_TEST = {
+  squat:       { patrones: ['Sentadilla', 'Sentadilla a una pierna'], tren: 'inferior' },
+  deadlift:    { patrones: ['Bisagra de cadera', 'Dead bug'],         tren: 'inferior' },
+  hip_thrust:  { patrones: ['Bisagra de cadera'],                     tren: 'inferior' },
+  bench:       { patrones: [],                                        tren: 'superior' },
+  press_mil:   { patrones: [],                                        tren: 'superior' },
+  remo_apoyo:  { patrones: [],                                        tren: 'superior' },
+  pull_ups:    { patrones: [],                                        tren: 'superior' },
+};
 
-/** ¿Conviene pedirle un test de fuerza de este patrón a esta persona?
- *  Devuelve { testear, motivo, queHacerEnLugar }. Cuando dice que no, NO es un
- *  bloqueo administrativo: es una indicación, y por eso viene con qué hacer en
- *  su lugar. */
-export function convieneTestear({ patron, calidad = [] } = {}) {
-  if (!patron) return { testear: true, motivo: null, queHacerEnLugar: null };
-  const fila = (calidad || []).find(c =>
-    String(c?.patron || '').toLowerCase().includes(String(patron).toLowerCase()) ||
-    String(patron).toLowerCase().includes(String(c?.patron || '').toLowerCase()));
-  if (!fila) return { testear: true, motivo: null, queHacerEnLugar: null };
-  if (NO_TESTEAR.test(String(fila.valor || ''))) {
+// Lo que FRENA un test, por gravedad.
+const NO_PUEDE = /no puede realizarlo/i;                       // bloquea
+const COMPENSA = /compensaciones marcadas|inestabilidad marcada|pierde neutro lumbar|inestable bilateral|falla bilateral/i;  // advierte
+
+// Umbral de asimetría en el alcance anterior del Y-Balance. Es el mismo que ya
+// usa calcYBalance para marcar `simetrico`, y el habitual en la literatura de
+// riesgo de lesión. No lo invento acá: lo tomo del que el sistema ya aplicaba.
+export const ASIMETRIA_CM = 4;
+
+/** ¿Conviene aplicarle este test de fuerza a esta persona hoy?
+ *
+ *  Manu, 16/12: "la pantalla de fuerza no puede permitir aplicar un test a
+ *  alguien que tiene compensaciones marcadas o asimetrías grandes para el
+ *  mismo. O al menos debe sugerir no hacerlo hasta no corregir la técnica."
+ *
+ *  Devuelve { testear, nivel, motivo, queHacerEnLugar, señales }.
+ *    nivel 'bloquea'  → no puede ejecutar el patrón. No se testea.
+ *    nivel 'advierte' → compensación marcada o asimetría grande. Se desaconseja
+ *                       y hay que confirmarlo a propósito.
+ *    nivel 'ok'       → adelante.
+ *
+ *  Un test de fuerza máxima sobre un patrón que no se ejecuta bien NO MIDE
+ *  FUERZA: mide hasta dónde aguanta la compensación, y pone la carga máxima
+ *  justo donde ya hay un déficit. Por eso esto vale más que cualquier factor
+ *  de corrección.
+ */
+export function convieneTestear({ testId = null, patron = null, calidad = [], yBalance = null } = {}) {
+  const señales = [];
+  const mapa = testId ? PATRON_DEL_TEST[testId] : null;
+
+  // Qué patrones hay que mirar: los del test, o el que venga suelto.
+  const aMirar = mapa ? mapa.patrones : (patron ? [patron] : []);
+
+  // Sin patrón que mirar no hay nada que objetar, pero no es un visto bueno.
+  if (!aMirar.length) {
     return {
-      testear: false,
-      motivo: `El screening dice "${fila.valor}" en ${fila.patron}. Un test de fuerza sobre un patrón que no se ejecuta bien no mide fuerza: mide hasta dónde aguanta la compensación, y carga el riesgo justo donde ya hay un déficit.`,
-      queHacerEnLugar: `Trabajar ${fila.patron} para enseñar el patrón, y prescribir la carga por la propia historia del socio o por una regresión del ejercicio. Volver a considerar el test cuando el screening deje de marcarlo.`,
+      testear: true, nivel: 'ok', motivo: null, queHacerEnLugar: null, señales,
+      sinCobertura: Boolean(mapa && mapa.tren === 'superior'),
+      nota: mapa && mapa.tren === 'superior'
+        ? 'El screening de calidad de movimiento no mide ningún patrón de tren superior, así que este control no puede opinar sobre este test. Mirá la técnica vos.'
+        : null,
     };
   }
-  return { testear: true, motivo: null, queHacerEnLugar: null };
+
+  const filas = (calidad || []).filter(c =>
+    aMirar.some(p => String(c?.patron || '').toLowerCase() === String(p).toLowerCase()));
+
+  let bloquea = null, advierte = null;
+  for (const f of filas) {
+    const v = String(f.valor || '');
+    if (NO_PUEDE.test(v)) { bloquea = f; señales.push(`${f.patron}: ${v}`); }
+    else if (COMPENSA.test(v)) { advierte = advierte || f; señales.push(`${f.patron}: ${v}`); }
+  }
+
+  // Asimetría: sólo pesa en los tests de tren inferior, que es lo que el
+  // Y-Balance mide. Aplicarla a un press militar sería ruido.
+  let asimetria = null;
+  if (yBalance && yBalance.medido && (!mapa || mapa.tren === 'inferior')) {
+    const dif = Number(yBalance.difAntCm);
+    if (dif >= ASIMETRIA_CM) {
+      asimetria = dif;
+      señales.push(`Y-Balance: ${dif} cm de diferencia entre lados (lado corto: ${yBalance.ladoCorto || 'sin determinar'})`);
+    }
+  }
+  // Un patrón unilateral que falla de un solo lado también es asimetría.
+  const unilateral = filas.find(f => /falla (derech|izquierd)|inestable (derech|izquierd)/i.test(String(f.valor || '')));
+  if (unilateral) señales.push(`${unilateral.patron}: ${unilateral.valor}`);
+
+  if (bloquea) {
+    return {
+      testear: false, nivel: 'bloquea', señales,
+      motivo: `El screening dice "${bloquea.valor}" en ${bloquea.patron}. No se puede medir la fuerza máxima de un patrón que la persona no ejecuta.`,
+      queHacerEnLugar: `Enseñar ${bloquea.patron} antes de cargarlo. Mientras tanto, la carga sale de la propia historia del socio o de una regresión del ejercicio, no de un test.`,
+    };
+  }
+
+  if (advierte || asimetria || unilateral) {
+    const partes = [];
+    if (advierte) partes.push(`el screening dice "${advierte.valor}" en ${advierte.patron}`);
+    if (asimetria) partes.push(`hay ${asimetria} cm de asimetría entre lados en el Y-Balance, por encima del umbral de ${ASIMETRIA_CM} cm`);
+    if (unilateral && !advierte) partes.push(`${unilateral.patron} falla de un solo lado (${unilateral.valor})`);
+    return {
+      testear: false, nivel: 'advierte', señales,
+      motivo: `No conviene testear todavía: ${partes.join(' y ')}. Un test máximo acá no mide fuerza, mide hasta dónde aguanta la compensación, y pone la carga máxima justo donde está el déficit.`,
+      queHacerEnLugar: 'Corregir la técnica primero y volver a testear cuando el screening deje de marcarlo. Si aun así querés hacerlo, se puede, pero queda registrado que se hizo sobre un patrón marcado.',
+    };
+  }
+
+  return { testear: true, nivel: 'ok', motivo: null, queHacerEnLugar: null, señales };
 }
 
-/** Los patrones de un cliente que NO hay que testear hoy. Lo usa la pantalla
- *  de fuerza para no ofrecer el test, y el plan para explicar por qué la carga
- *  salió de la historia y no de un test. */
+/** Los patrones de un cliente que hoy no hay que testear, para no ofrecer el
+ *  test en lugar de ofrecerlo y después negarlo. */
 export function patronesSinTest(calidad = []) {
   return (calidad || [])
-    .filter(c => NO_TESTEAR.test(String(c?.valor || '')))
-    .map(c => ({ patron: c.patron, valor: c.valor }));
+    .filter(c => NO_PUEDE.test(String(c?.valor || '')) || COMPENSA.test(String(c?.valor || '')))
+    .map(c => ({ patron: c.patron, valor: c.valor,
+      nivel: NO_PUEDE.test(String(c.valor || '')) ? 'bloquea' : 'advierte' }));
 }
 
 // ── NOTA SOBRE DÓNDE SE USA ESTO ─────────────────────────────────────────
