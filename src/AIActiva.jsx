@@ -5,6 +5,7 @@
 import { useState, useEffect } from "react";
 import { PERIODIZACIONES, periodizacionesPorFase } from "./planificacion.js";
 import { armarPromptSesion } from "./promptSesion.js";
+import { sugerirPesosBloque } from "./planificacion.js";
 
 // ─── IDENTIDAD DEL ASISTENTE ─────────────────────────────────────────────────
 const SYSTEM_PROMPT = `Sos el asistente de IA integrado en el sistema de gestión de ACTIVA Fitness Club y FisioActiva Colonia, el primer centro de rehabilitación y entrenamiento integrado de Colonia del Sacramento, Uruguay. 
@@ -142,15 +143,26 @@ const Spinner = ({ msg = "Generando...", esperado = 60 }) => {
 };
 
 // ─── MÓDULO 1: GENERADOR DE SESIONES DE ENTRENAMIENTO ───────────────────────
-export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, exs, historial = [], reglas = [], ejecucion = [], clinico = [], onApply }) {
+export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, exs, historial = [], reglas = [], ejecucion = [], clinico = [], ejecucionCliente = [], onApply }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult]   = useState(null);
   const [error, setError]     = useState(null);
   const [instrucciones, setInstrucciones] = useState("");
   const [show, setShow]       = useState(false);
+  // Cuántos pesos pudo calcular el sistema y cuáles no, para decirlo en la
+  // vista previa en lugar de dejar celdas vacías sin explicación.
+  const [pesos, setPesos]     = useState(null);
+  // La fase del ciclo que rige reps e intensidad, y el historial del socio en
+  // una sola lista: el motor de carga los necesita y acá llegan por separado.
+  const fasePlan = periodizacion?.fases?.[
+    Math.min(Math.max(faseIndex, 0), Math.max((periodizacion?.fases?.length || 1) - 1, 0))] || null;
+  // OJO: `historial` ya es el historial de PLANES. Lo que el motor de carga
+  // necesita es el de EJECUCIÓN —qué levantó, cuánto y cuántas veces—, que
+  // llega como `ejecucionCliente`. Dos cosas distintas con nombres parecidos.
+  const historialCliente = ejecucionCliente || [];
 
   const generar = async () => {
-    setLoading(true); setError(null); setResult(null);
+    setLoading(true); setError(null); setResult(null); setPesos(null);
     try {
       // El pedido se arma en src/promptSesion.js. Estaba inline acá y la
       // unica forma de verificar que la instruccion del profesional llegaba
@@ -160,7 +172,40 @@ export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, 
         tests, exs, historial, reglas, ejecucion, instrucciones });
 
       const data = await callClaude(prompt, 2500, 'sesion_gym');
-      setResult(data);
+
+      // ── EL KILO NO LO ESCRIBE LA IA ───────────────────────────────────
+      // Manu, 16/12. El pedido le dice que deje el peso vacío; acá se calcula
+      // con aritmética, reconciliando el test corregido con la propia
+      // historia del socio (src/cargas.js). Si igual escribió un número, se
+      // sobrescribe: por eso el pedido se lo avisa.
+      //
+      // Se hace ACÁ y no al aplicar la sesión, para que lo que se revisa en la
+      // vista previa sea ya el peso definitivo. Revisar una cosa y aplicar
+      // otra es cómo se cuela un error sin que nadie lo vea.
+      // Se usa EL MISMO motor que al aplicar la sesión (sugerirPesosBloque),
+      // no uno propio: dos motores de carga terminan dando dos números
+      // distintos, y el día que no coincidan nadie sabe cuál es el bueno. Fue
+      // la lección del lado de fisio con los protocolos.
+      const blocks = (data.blocks || []).map(b => {
+        const sug = sugerirPesosBloque(b.exercises || [], exs, tests || [], fasePlan, {
+          repsPorDefecto: b.params?.reps ?? null,
+          historial: historialCliente,
+          pesoCorporal: cliente?.screening?.peso ?? null,
+          sexo: cliente?.sexo || '',
+        });
+        const porId = Object.fromEntries(sug.map(x => [x.exId, x.sugerencia]));
+        return { ...b, exercises: (b.exercises || []).map(e => ({
+          ...e,
+          pesoSug: porId[e.exId]?.pesoSugerido != null ? String(porId[e.exId].pesoSugerido) : '',
+          pesoPorque: porId[e.exId]?.explicacion || porId[e.exId]?.motivo || null,
+          pesoFuente: porId[e.exId]?.fuente || null,
+          convieneRetestear: porId[e.exId]?.convieneRetestear || false,
+        })) };
+      });
+      const conPeso = blocks.flatMap(b => b.exercises).filter(e => e.pesoSug).length;
+      const total = blocks.flatMap(b => b.exercises).length;
+      setPesos({ puestos: conPeso, total });
+      setResult({ ...data, blocks });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -178,7 +223,7 @@ export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, 
     <div style={{...as.card,marginBottom:12}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
         <div style={{fontSize:13,fontWeight:800,color:AI}}>🤖 Asistente IA — Constructor de sesión</div>
-        <button onClick={()=>{setShow(false);setResult(null);setError(null);}} style={as.btnOutline}>✕</button>
+        <button onClick={()=>{setShow(false);setResult(null);setError(null);setPesos(null);}} style={as.btnOutline}>✕</button>
       </div>
       <div style={{fontSize:11,color:G4,marginBottom:8}}>
         La IA recibe el perfil completo del cliente: nivel, objetivo, restricciones, fase de periodización y tests de fuerza. Genera la sesión y vos la revisás antes de aplicar.
@@ -212,6 +257,11 @@ export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, 
           <div style={{background:WH,border:`1px solid ${AI_BORDER}`,borderRadius:7,padding:'10px 12px',marginBottom:8}}>
             <div style={{fontSize:12,fontWeight:700,color:AI,marginBottom:4}}>{result.nombre}</div>
             <div style={{fontSize:11,color:G4,marginBottom:6}}>{result.objetivo_sesion}</div>
+            {pesos&&<div style={{fontSize:10,color:G4,marginBottom:6,background:G1,borderRadius:5,padding:'5px 8px',lineHeight:1.45}}>
+              Pesos calculados por el sistema: <strong>{pesos.puestos} de {pesos.total}</strong>.
+              {pesos.puestos<pesos.total?' Los que faltan son de peso corporal, por tiempo, o no tienen test ni historia para calcularlos.':''}
+              {' '}Pasá el mouse por un peso para ver de dónde salió. El ⟳ marca los que conviene retestear.
+            </div>}
             {result.blocks?.map((b,i)=>(
               <div key={i} style={{display:'flex',gap:6,alignItems:'flex-start',padding:'5px 8px',background:i%2===0?G1:WH,borderRadius:5,marginBottom:3,fontSize:10}}>
                 <span style={{fontWeight:700,color:AI,minWidth:20}}>{i+1}.</span>
@@ -221,7 +271,14 @@ export function AIGeneradorSesion({ cliente, periodizacion, faseIndex=0, tests, 
                   <div style={{marginTop:2,color:G4}}>
                     {b.exercises?.map((e,j)=>{
                       const ex=exs.find(x=>x.id===e.exId);
-                      return <span key={j} style={{marginRight:6}}>{ex?ex.nombre:e.exId}{e.pesoSug?` (${e.pesoSug})`:''}</span>;
+                      // El `title` lleva de dónde salió el peso: el 1RM que se
+                      // usó, si se corrigió y si lo levantó la propia historia.
+                      // Sin eso, revisar una carga obliga a abrir la base.
+                      return <span key={j} style={{marginRight:6}} title={e.pesoPorque||''}>
+                        {ex?ex.nombre:e.exId}
+                        {e.pesoSug?<span style={{color:e.pesoFuente==='historia'||e.pesoFuente==='historial'?'#1BAA86':AI,fontWeight:700}}> ({e.pesoSug} kg)</span>:''}
+                        {e.convieneRetestear?<span style={{color:'#D97706'}} title="El test quedó por debajo de lo que ya levanta, o se hizo con más de 6 repeticiones."> ⟳</span>:''}
+                      </span>;
                     })}
                   </div>
                 </div>

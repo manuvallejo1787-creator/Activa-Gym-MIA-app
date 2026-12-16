@@ -1,4 +1,5 @@
 import { resolverTransferencia, estimacionConservadora } from "./transferencia.js";
+import { e1rmDeTest, e1rmDeHistoria } from "./cargas.js";
 // planificacion.js — Sistemas de periodización + Tests de fuerza máxima
 // Fuente única de verdad para toda la planificación a largo plazo
 
@@ -645,7 +646,13 @@ export const sugerirPeso = (nombreEjercicio, testsCliente = [], fasePlan = null,
       const last = testsCliente
         .filter(t => t.test_id === tr.testId)
         .sort((a, b) => new Date(b.fecha) - new Date(a.fecha))[0];
-      const rm1Test = last ? parseFloat(last.rm1_real || last.rm1_calculado) : NaN;
+      // EL 1RM VA CORREGIDO. El 16/12 se midió sobre 8.060 registros que el crudo
+    // subestima: 27% en los tests de 7-10 repeticiones y 38% en los de más de
+    // 10, porque el 74% de los tests se hizo a 10 reps o más y Epley
+    // extrapolado desde ahí queda corto. Leer el crudo hacía que el motor
+    // prescribiera liviano, que es lo que Manu venía corrigiendo a mano.
+    const e1rm = last ? e1rmDeTest(last) : null;
+    const rm1Test = e1rm ? e1rm.kg : NaN;
       if (rm1Test && !isNaN(rm1Test)) {
         const bajo = rm1Test * tr.coef * p.min / 100;
         const alto = rm1Test * tr.coef * p.max / 100;
@@ -687,7 +694,32 @@ export const sugerirPeso = (nombreEjercicio, testsCliente = [], fasePlan = null,
     const testData = testsCliente.filter(t => t.test_id === tr.testId)
       .sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
     const last = testData[0];
-    const rm1Test = last ? parseFloat(last.rm1_real || last.rm1_calculado) : NaN;
+    // EL 1RM VA CORREGIDO. El 16/12 se midió sobre 8.060 registros que el crudo
+    // subestima: 27% en los tests de 7-10 repeticiones y 38% en los de más de
+    // 10, porque el 74% de los tests se hizo a 10 reps o más y Epley
+    // extrapolado desde ahí queda corto. Leer el crudo hacía que el motor
+    // prescribiera liviano, que es lo que Manu venía corrigiendo a mano.
+    const e1rm = last ? e1rmDeTest(last) : null;
+    let rm1Test = e1rm ? e1rm.kg : NaN;
+    // EL PISO QUE DA LA PROPIA HISTORIA. Manu, 16/12: "y por su propia
+    // historia de pesos y repeticiones". Si el socio ya completó una serie que
+    // implica un 1RM más alto que el del test, el test quedó corto y lo
+    // demostrado manda. No es una estimación: si hizo 12 con 60, su 1RM no
+    // puede ser menor. Era la causa de que el %1RM medido diera 100%.
+    let pisoHistoria = null;
+    if (last && rm1Test && !isNaN(rm1Test)) {
+      const propias = (historial || []).filter(h =>
+        (exId && h.ejercicio_id === exId) || (!exId && h.ejercicio_nombre === nombreEjercicio));
+      const piso = e1rmDeHistoria(propias);
+      // El 1RM del test es del TEST; el piso es de ESTE ejercicio. Para
+      // compararlos hay que llevarlos a la misma unidad: el piso se divide por
+      // el coeficiente de transferencia.
+      const pisoEnTest = piso && tr.coef ? piso.kg / tr.coef : null;
+      if (pisoEnTest && pisoEnTest > rm1Test) {
+        pisoHistoria = { kg: piso.kg, serie: piso.serie, antes: rm1Test, ahora: pisoEnTest };
+        rm1Test = pisoEnTest;
+      }
+    }
     if (last && rm1Test && !isNaN(rm1Test)) {
       const formula = last.formula || 'epley_brzycki';
       const formulaLabel = FORMULAS_1RM[formula]?.label || 'Epley + Brzycki';
@@ -706,9 +738,24 @@ export const sugerirPeso = (nombreEjercicio, testsCliente = [], fasePlan = null,
         pesoRango: `${redondear(rm1 * pctBaja / 100, tr.modo)}–${redondear(rm1 * pctAlta / 100, tr.modo)} ${unidad(tr.modo)}`,
         repsTarget: `${repsTarget}`, rir: fasePlan?.rir || null, intensidad: fasePlan?.intensidad || null,
         diasDesdeTest: dias, testVencido: dias > 120,
-        explicacion: tr.coef === 1
-          ? `${pct}% del 1RM de ${tr.testNombre} (${rm1Test} kg)`
-          : `${tr.testNombre} ${rm1Test} kg × ${tr.coef} (${tr.nota || 'transferencia'}) → ${pct}% para ${repsTarget} reps`,
+        // De dónde salió el 1RM que se usó, para poder auditarlo sin abrir la
+        // base: la confianza del test, si se corrigió y por cuánto, y si la
+        // propia historia lo levantó.
+        confianzaTest: e1rm?.confianza?.k || null,
+        rm1Crudo: e1rm ? Math.round(e1rm.crudo * 10) / 10 : null,
+        factorCorreccion: e1rm?.factor ?? null,
+        pisoHistoria: pisoHistoria
+          ? { kg: Math.round(pisoHistoria.kg * 10) / 10, peso: pisoHistoria.serie?.peso, reps: pisoHistoria.serie?.reps }
+          : null,
+        convieneRetestear: Boolean(pisoHistoria) || (e1rm && e1rm.confianza?.k !== 'alta'),
+        explicacion: (() => {
+          const base = tr.coef === 1
+            ? `${pct}% del 1RM de ${tr.testNombre} (${Math.round(rm1Test)} kg)`
+            : `${tr.testNombre} ${Math.round(rm1Test)} kg × ${tr.coef} (${tr.nota || 'transferencia'}) → ${pct}% para ${repsTarget} reps`;
+          if (pisoHistoria) return base + `. El 1RM no sale del test (${Math.round(pisoHistoria.antes)} kg) sino de lo que ya levantó: ${pisoHistoria.serie?.reps} reps con ${pisoHistoria.serie?.peso} kg.`;
+          if (e1rm && e1rm.factor !== 1) return base + `. Corregido desde ${Math.round(e1rm.crudo)} kg porque el test fue de ${e1rm.reps} reps (confianza ${e1rm.confianza.label}).`;
+          return base;
+        })(),
       };
     }
   }
@@ -827,12 +874,19 @@ export const sugerirPeso = (nombreEjercicio, testsCliente = [], fasePlan = null,
   };
 };
 
-export const sugerirPesosBloque = (exercises, exsDB, testsCliente, fasePlan) => {
+// `opts` se agregó el 16/12 y NO es cosmético: sin `historial` no llega el piso
+// que da la propia historia del socio, y sin `pesoCorporal` no funciona la
+// estimación conservadora para un socio sin test. El envoltorio los dejaba
+// afuera, así que las dos ramas de sugerirPeso quedaban muertas cuando se lo
+// llamaba desde acá. `repsPorDefecto` es para la sesión que devuelve la IA, que
+// trae las repeticiones en el bloque y no en cada ejercicio.
+export const sugerirPesosBloque = (exercises, exsDB, testsCliente, fasePlan, opts = {}) => {
+  const { repsPorDefecto = null, ...resto } = opts || {};
   return exercises.map(be => {
     const ex = exsDB.find(e => e.id === be.exId);
     if (!ex) return { exId: be.exId, sugerencia: null };
-    const reps = be.params?.reps ?? null;   // reps reales del ejercicio en el constructor
-    const sugerencia = sugerirPeso(ex.nombre, testsCliente, fasePlan, reps, { exId: be.exId });
+    const reps = be.params?.reps ?? repsPorDefecto ?? null;
+    const sugerencia = sugerirPeso(ex.nombre, testsCliente, fasePlan, reps, { ...resto, exId: be.exId });
     return { exId: be.exId, nombre: ex.nombre, sugerencia };
   }).filter(x => x.sugerencia && x.sugerencia.pesoSugerido);
 };

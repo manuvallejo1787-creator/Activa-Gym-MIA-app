@@ -79,7 +79,21 @@ export function e1rmDeTest(test) {
   if (!test) return null;
   const reps = Number(test.reps_realizadas) || 0;
   const conf = confianzaDeTest(reps);
-  if (!conf) return null;
+
+  // SIN REPETICIONES NO SE PUEDE SABER CUÁNTO CORREGIR, PERO EL 1RM SIGUE
+  // SIRVIENDO. Devolver nada acá dejaba al motor sin ancla y el peso salía en
+  // blanco: lo cazó qa/potencia.mjs el 16/12, donde las filas de prueba no
+  // traen `reps_realizadas`. En la base todas las filas la tienen, así que
+  // esto es el borde, no el caso común — pero perder el ancla entera es peor
+  // que usarla sin corregir.
+  if (!conf) {
+    const real0 = Number(test.rm1_real) || 0;
+    const crudo0 = real0 > 0 ? real0 : (Number(test.rm1_calculado) || 0);
+    if (!(crudo0 > 0)) return null;
+    return { kg: crudo0, confianza: CONFIANZA.media, factor: 1, reps: 0,
+      fuente: 'test', crudo: crudo0,
+      porque: 'El test no registra con cuántas repeticiones se hizo, así que no se puede saber cuánto corregirlo. Se usa tal como está.' };
+  }
 
   // Un 1RM medido de verdad (rm1_real) no se corrige: no es una estimación.
   // Ojo: en esta base rm1_real guarda 0 en lugar de vacío, así que el 0 hay
@@ -269,57 +283,15 @@ export function patronesSinTest(calidad = []) {
     .map(c => ({ patron: c.patron, valor: c.valor }));
 }
 
-// ── 6) COMPLETAR LOS PESOS DE UNA SESIÓN QUE DEVOLVIÓ LA IA ───────────────
-// El pedido le dice a la IA que no escriba kilos. Esta función es la que los
-// pone, DESPUÉS, con aritmética. Si la IA igual escribió un número, se
-// sobrescribe: por eso el pedido se lo avisa.
+// ── NOTA SOBRE DÓNDE SE USA ESTO ─────────────────────────────────────────
+// El kilo final NO se calcula acá: lo calcula `sugerirPeso` en
+// src/planificacion.js, que ya resolvía peso corporal, ejercicios por tiempo,
+// ventanas de potencia, carga por mano y transferencia entre ejercicios. Este
+// archivo le provee la pieza que le faltaba: EL 1RM CORREGIDO Y RECONCILIADO.
 //
-// `resolver` es la función que, dado el nombre de un ejercicio, devuelve
-// { testId, coeficiente } — hoy la provee src/transferencia.js. Se pasa como
-// parámetro para no atar este archivo a ese modelo: el día que cambie, cambia
-// en un solo lugar.
-/**
- * @param sesion      los bloques tal como los devolvió la IA
- * @param testsPorId  { [testId]: fila de fuerza_tests }
- * @param historiaPorEjercicio { [ejercicioId]: [filas de ejecucion_registros] }
- * @param resolver    (nombre) => { testId, coeficiente, modo }
- */
-export function completarPesos({ sesion, testsPorId = {}, historiaPorEjercicio = {}, resolver, paso = 2.5 } = {}) {
-  if (!sesion || !Array.isArray(sesion.blocks)) return { sesion, puestos: 0, sinPeso: [] };
-  let puestos = 0;
-  const sinPeso = [];
-
-  const blocks = sesion.blocks.map(b => ({
-    ...b,
-    items: (b.items || b.ejercicios || []).map(it => {
-      const nombre = it.nombre || it.name || '';
-      const tr = resolver ? resolver(nombre) : null;
-      // Un ejercicio de peso corporal no lleva kilos y eso no es una falla.
-      if (tr && tr.modo === 'corporal') {
-        return { ...it, peso: null, peso_porque: 'Es de peso corporal: no lleva carga externa.' };
-      }
-      const reps = Number(String(it.reps ?? '').match(/\d+/)?.[0]) || 0;
-      const r = pesoParaSerie({
-        test: tr?.testId ? testsPorId[tr.testId] : null,
-        historia: historiaPorEjercicio[it.ejercicio_id || it.id] || [],
-        coeficiente: tr?.coeficiente ?? tr?.coef ?? 1,
-        reps, paso,
-      });
-      if (r.kg == null) {
-        sinPeso.push({ nombre, porque: r.porque });
-        return { ...it, peso: null, peso_porque: r.porque };
-      }
-      puestos++;
-      return {
-        ...it,
-        peso: r.kg,
-        peso_porque: r.enPalabras,
-        peso_fuente: r.fuente,
-        peso_confianza: r.confianza?.k || null,
-        conviene_retestear: r.convieneRetestear || false,
-      };
-    }),
-  }));
-
-  return { sesion: { ...sesion, blocks }, puestos, sinPeso };
-}
+// Se hizo así a propósito. Llegué a escribir acá una segunda función que
+// completaba los pesos de la sesión de la IA por su cuenta, y la saqué: dos
+// motores de carga terminan dando dos números distintos para el mismo
+// ejercicio, y el día que no coincidan nadie sabe cuál es el bueno. Es la
+// misma lección que dejó el lado de fisio con los protocolos, donde el
+// razonador y el validador tuvieron que mirar el MISMO protocolo.

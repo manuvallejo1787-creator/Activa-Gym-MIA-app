@@ -17,7 +17,7 @@
 // 4. QUE NO SE PIDA UN TEST SOBRE UN PATRÓN MAL EJECUTADO.
 import {
   CONFIANZA, confianzaDeTest, epley, pesoDesde1rm, e1rmDeTest, e1rmDeHistoria,
-  e1rmPara, pctDe1rm, redondear, pesoParaSerie, convieneTestear, patronesSinTest, completarPesos,
+  e1rmPara, pctDe1rm, redondear, pesoParaSerie, convieneTestear, patronesSinTest,
 } from '../src/cargas.js';
 
 let fallos = 0;
@@ -56,6 +56,17 @@ console.log('\n2. El test se corrige según su calidad, no por igual');
   const real = e1rmDeTest({ rm1_real: 120, reps_realizadas: 1, rm1_calculado: 0 });
   ok(real.kg === 120 && real.factor === 1, 'UN 1RM REAL NO SE CORRIGE: no es una estimación');
   ok(/no estimado/.test(real.porque), 'y lo dice');
+
+  // Sin repeticiones no se puede saber cuánto corregir, pero el 1RM sigue
+  // sirviendo. Devolver nada dejaba al motor sin ancla y el peso salía en
+  // blanco: lo cazó qa/potencia.mjs.
+  const sinReps = e1rmDeTest({ rm1_calculado: 135, rm1_real: 0 });
+  ok(sinReps && sinReps.kg === 135,
+    'UN TEST SIN REPETICIONES NO PIERDE EL ANCLA: se usa el 1RM sin corregir');
+  ok(sinReps.factor === 1, 'sin factor, porque no se sabe cuál corresponde');
+  ok(/no registra con cuántas repeticiones/.test(sinReps.porque), 'y lo dice');
+  ok(e1rmDeTest({ rm1_calculado: 0, rm1_real: 0 }) === null,
+    'pero un test sin 1RM ni repeticiones sí devuelve nada: no hay de dónde sacarlo');
 
   // En esta base rm1_real guarda 0 en lugar de vacío. Ese 0 no es un 1RM.
   const conCero = e1rmDeTest({ rm1_real: 0, rm1_calculado: 80, reps_realizadas: 10 });
@@ -206,46 +217,53 @@ console.log('\n8. El caso real que motivó todo esto');
   ok(conHistoria.kg > ahora, 'con un peso más alto todavía');
 }
 
-console.log('\n9. Completar los pesos de una sesión que devolvió la IA');
+console.log('\n9. El motor real: sugerirPeso con el 1RM corregido y el piso');
 {
-  const resolver = (nombre) => {
-    if (/plancha|dominada/i.test(nombre)) return { modo: 'corporal', testId: null, coeficiente: 1 };
-    if (/sentadilla/i.test(nombre)) return { modo: 'total', testId: 'squat', coeficiente: 1 };
-    if (/press banca/i.test(nombre)) return { modo: 'total', testId: 'bench', coeficiente: 1 };
-    return null;
-  };
-  const sesion = { blocks: [{ type: 'fuerza', items: [
-    { ejercicio_id: 'f01', nombre: 'Sentadilla trasera con barra', reps: '10', peso: 999 },
-    { ejercicio_id: 'f03', nombre: 'Press banca plano con barra', reps: '8' },
-    { ejercicio_id: 'zm01', nombre: 'Plancha frontal', reps: '30' },
-    { ejercicio_id: 'xx', nombre: 'Ejercicio sin test ni historia', reps: '10' },
-  ] }] };
-  const r = completarPesos({
-    sesion, resolver,
-    testsPorId: { squat: { rm1_real: 100, reps_realizadas: 1 }, bench: { peso_levantado: 40, reps_realizadas: 12, rm1_calculado: 56 } },
-    historiaPorEjercicio: { f01: [{ peso_real: 80, reps_real: '10' }] },
-  });
-  const items = r.sesion.blocks[0].items;
+  // Esto NO prueba este archivo: prueba que el motor de carga de verdad
+  // —sugerirPeso, en planificacion.js— esté usando lo de acá. Es la prueba que
+  // importa, porque es el único lugar del que sale un kilo, y si el cableado
+  // se corta, todo lo anterior queda decorativo.
+  const { sugerirPeso } = await import('../src/planificacion.js');
 
-  ok(items[0].peso !== 999, 'SOBRESCRIBE EL NÚMERO QUE HAYA ESCRITO LA IA');
-  ok(items[0].peso > 0 && items[0].peso % 2.5 === 0, 'y pone uno calculado y redondeado');
-  ok(items[0].peso_fuente === 'historia', 'de la historia, que para la sentadilla demuestra más que el test');
-  ok(items[0].peso_porque.includes('kg'), 'con la procedencia en palabras');
+  // El caso promedio de la base: test de sentadilla a 15 reps con 33,5 kg.
+  const testMalo = [{ test_id: 'squat', test_nombre: 'Sentadilla trasera',
+    peso_levantado: 33.5, reps_realizadas: 15, rm1_calculado: 44, rm1_real: 0,
+    fecha: '2026-11-01', formula: 'epley_brzycki' }];
 
-  ok(items[1].peso > 0 && items[1].peso_fuente === 'test', 'el press banca sale del test corregido');
-  ok(items[1].peso_confianza === 'baja', 'marcado como de confianza baja: el test fue de 12 reps');
-  ok(items[1].conviene_retestear, 'y avisando que conviene retestear');
+  const r = sugerirPeso('Sentadilla trasera con barra', testMalo, null, '10', {});
+  ok(r.fuente === 'test', 'el motor ancla en el test');
+  ok(r.rm1Crudo === 44, 'y reporta el 1RM crudo que traía el test');
+  ok(r.factorCorreccion === 1.38, 'EL FACTOR DE LA BANDA BAJA LLEGA AL MOTOR (test de 15 reps)');
+  ok(r.confianzaTest === 'baja', 'con la confianza marcada');
+  ok(r.pesoSugerido > 44 * 0.75,
+    `Y EL PESO SALE MÁS ALTO QUE CON EL CRUDO (${r.pesoSugerido} kg): el error iba para el lado liviano`);
+  ok(/Corregido desde 44/.test(r.explicacion), 'y la explicación dice de dónde salió');
+  ok(r.convieneRetestear, 'y que conviene retestear');
 
-  ok(items[2].peso === null, 'LA PLANCHA NO LLEVA KILOS y eso no es una falla');
-  ok(/peso corporal/i.test(items[2].peso_porque), 'y lo dice');
+  // Con historia que demuestra más, la historia levanta el 1RM.
+  const historia = [{ ejercicio_id: 'f01', peso_real: 80, reps_real: '10', updated_at: '2026-12-01' }];
+  const r2 = sugerirPeso('Sentadilla trasera con barra', testMalo, null, '10',
+    { exId: 'f01', historial: historia });
+  ok(r2.pisoHistoria, 'EL PISO DE LA PROPIA HISTORIA LLEGA AL MOTOR');
+  ok(r2.pisoHistoria.peso === 80 && r2.pisoHistoria.reps === 10, 'y nombra la serie que lo fijó');
+  ok(r2.pesoSugerido > r.pesoSugerido, 'con un peso más alto que el del test solo');
+  ok(/ya levantó/.test(r2.explicacion), 'y la explicación dice que sale de lo que ya levantó');
 
-  ok(items[3].peso === null, 'el ejercicio sin test ni historia queda sin peso');
-  ok(r.sinPeso.length === 1 && r.sinPeso[0].porque, 'y figura en la lista de los que no se pudieron calcular, con el motivo');
-  ok(r.puestos === 2, 'informa cuántos pesos puso');
+  // Un test bueno no se toca.
+  const testBueno = [{ test_id: 'squat', test_nombre: 'Sentadilla trasera',
+    peso_levantado: 100, reps_realizadas: 3, rm1_calculado: 110, rm1_real: 0,
+    fecha: '2026-12-01', formula: 'epley_brzycki' }];
+  const r3 = sugerirPeso('Sentadilla trasera con barra', testBueno, null, '5', {});
+  ok(r3.factorCorreccion === 1.04, 'un test de 3 reps se corrige apenas');
+  ok(r3.confianzaTest === 'alta', 'y queda marcado como de confianza alta');
+  ok(!r3.convieneRetestear, 'y no pide retestear');
 
-  // Una sesión vacía o rota no revienta.
-  ok(completarPesos({ sesion: null, resolver }).puestos === 0, 'una sesión vacía no revienta');
-  ok(completarPesos({ sesion: { blocks: [] }, resolver }).puestos === 0, 'ni una sin bloques');
+  // Lo que ya funcionaba sigue funcionando.
+  ok(sugerirPeso('Plancha frontal', testBueno, null, '30 seg', {}).pesoSugerido === null,
+    'un ejercicio por tiempo sigue sin llevar kilos');
+  ok(sugerirPeso('Sentadilla trasera con barra', [], null, '10', {}).pesoSugerido === null ||
+     sugerirPeso('Sentadilla trasera con barra', [], null, '10', {}).fuente === 'sin_base',
+    'y sin test, sin historia y sin peso corporal no inventa un número');
 }
 
 console.log(fallos === 0 ? '\n✅ cargas: todo pasa\n' : `\n❌ cargas: ${fallos} fallo(s)\n`);
