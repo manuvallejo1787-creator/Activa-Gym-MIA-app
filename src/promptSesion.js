@@ -55,6 +55,7 @@
 
 import { textoClinicoParaIA } from './altaClinica.js';
 import { soloPosibles } from './equipamiento.js';
+import { e1rmDeTest } from './cargas.js';
 
 // Normalización para comparar nombres de ejercicios sin que las tildes
 // arruinen el match: la base mezcla "Bíceps" con "Biceps".
@@ -167,7 +168,22 @@ export function armarPromptSesion({
   const idx = Math.min(Math.max(faseIndex, 0), Math.max(totalFases - 1, 0));
   const faseActiva = periodizacion?.fases?.[idx];
   const esAdelanto = idx > 0;
-  const rm1s = tests?.map(t => `${t.test_nombre}: ${t.rm1_real || t.rm1_calculado || 'sin dato'} kg`).join(', ') || 'sin tests registrados';
+  // EL 1RM QUE SE LE MUESTRA A LA IA VA CORREGIDO Y CON SU CONFIANZA.
+  // Antes se le pasaba el crudo, y el 16/12 se midió sobre 8.060 registros que
+  // el crudo subestima: 27% en los tests de 7-10 repeticiones y 38% en los de
+  // más de 10. Pasarle el crudo la llevaba a prescribir liviano.
+  // De todos modos la IA NO escribe kilos — el aviso de abajo se lo dice y el
+  // sistema los calcula con src/cargas.js. Esto va para que entienda el nivel
+  // del socio, no para que haga la cuenta.
+  const rm1s = (tests || []).map(t => {
+    const e = e1rmDeTest(t);
+    if (!e) return `${t.test_nombre}: sin dato`;
+    const crudo = Math.round(e.crudo);
+    const corregido = Math.round(e.kg);
+    return corregido === crudo
+      ? `${t.test_nombre}: ${corregido} kg (confianza ${e.confianza.label})`
+      : `${t.test_nombre}: ${corregido} kg corregido desde ${crudo} (test de ${e.reps} reps, confianza ${e.confianza.label})`;
+  }).join(', ') || 'sin tests registrados';
 
   const reglasActivas = (reglas || []).filter(r => r.activo && ['entrenamiento', 'general'].includes(r.ambito));
   const reglasTxt = reglasActivas.length
@@ -199,6 +215,12 @@ Periodización activa: ${periodizacion?.nombre || 'sin plan'}
 Fase actual: ${faseActiva ? `Fase ${idx + 1}/${totalFases} — ${faseActiva.nombre} — ${faseActiva.reps} reps, ${faseActiva.intensidad}, RIR ${faseActiva.rir}` : 'no definida'}
 ${esAdelanto ? `⚠ El profesional está ADELANTANDO trabajo: esta sesión NO es de la fase inicial del plan, es la fase ${idx + 1} de ${totalFases}. Prescribí acorde a los parámetros de ESA fase específica (reps/intensidad/RIR de arriba), no a los de una fase de adaptación inicial.\n` : ''}Tests de fuerza 1RM: ${rm1s}
 ${reglasTxt}${histTxt}${ejecTxt}${textoClinicoParaIA(clinico)}
+NO ESCRIBAS KILOS. El peso de cada serie lo calcula el sistema a partir del
+1RM corregido y de las cargas que el socio ya ejecutó, y lo completa después
+de tu respuesta. Dejá el campo de peso vacío. Si ponés un número, lo
+sobrescribimos: tu trabajo acá es elegir el ejercicio, las series, las
+repeticiones y la indicación de ejecución, no estimar la carga.
+
 ESTRUCTURA DE LA SESIÓN (orden de bloques):
 1. movilidad → 2. activacion → 3. fuerza/potencia/pliometria (principal) → 4. accesorios → 5. zona_media/prev_rehab → 6. cardio/flex_recovery
 Una sesión típica usa 4-6 bloques siguiendo ese flujo. El ORDEN no se altera.
