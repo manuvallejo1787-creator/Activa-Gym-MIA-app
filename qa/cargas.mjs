@@ -35,11 +35,24 @@ console.log('\n1. La confianza sale de las repeticiones del test');
   ok(confianzaDeTest(25).k === 'baja', 'y uno de 25 también');
   ok(confianzaDeTest(0) === null, 'sin repeticiones no hay confianza que calcular');
   // Los factores son los medidos el 16/12 sobre 8.060 registros.
-  ok(CONFIANZA.alta.factor === 1.04, 'el factor de la banda alta es el medido: 1,04');
-  ok(CONFIANZA.media.factor === 1.27, 'el de la media: 1,27');
-  ok(CONFIANZA.baja.factor === 1.38, 'el de la baja: 1,38');
-  ok(CONFIANZA.baja.factor > CONFIANZA.media.factor && CONFIANZA.media.factor > CONFIANZA.alta.factor,
-    'Y EL FACTOR CRECE cuando el test es peor: cuanto más lejos extrapoló Epley, más subestimó');
+  // Remedidos el 28/12 sobre 4.481 pares reales, con los tests propios del
+  // gimnasio ya dentro del anclaje: el código tenía 1,04 / 1,27 / 1,38 y
+  // prescribía por encima de lo que los socios levantan en las dos bandas que
+  // cubren el 90% de los tests.
+  ok(CONFIANZA.alta.factor === 1.11, 'el factor de la banda alta es el medido: 1,11');
+  ok(CONFIANZA.media.factor === 1.09, 'el de la media: 1,09');
+  ok(CONFIANZA.baja.factor === 1.25, 'el de la baja: 1,25');
+  // No están ordenados de menor a mayor, y eso es el dato, no un error: con
+  // recorridos intercuartiles de 0,85 a 2,00 las bandas alta y media no se
+  // distinguen. Lo que el dato sí sostiene es que 11 repeticiones o más
+  // necesitan bastante más corrección que cualquier test más corto.
+  ok(CONFIANZA.baja.factor > CONFIANZA.media.factor && CONFIANZA.baja.factor > CONFIANZA.alta.factor,
+    'y el de 11+ reps es el más alto de los tres, que es lo único que el dato ordena');
+  // La versión anterior de esta prueba exigía que los tres crecieran en orden.
+  // Al remedir el 28/12 eso dejó de ser cierto —alta 1,11 y media 1,09— y la
+  // prueba falló. No se relajó para que pasara: se cambió porque el dato dice
+  // otra cosa. Exigir una escalera de tres peldaños era afirmar una precisión
+  // que la medición nunca tuvo.
 }
 
 console.log('\n2. El test se corrige según su calidad, no por igual');
@@ -47,8 +60,8 @@ console.log('\n2. El test se corrige según su calidad, no por igual');
   // Mismo peso y mismo 1RM crudo, distintas repeticiones del test.
   const bueno = e1rmDeTest({ peso_levantado: 100, reps_realizadas: 3, rm1_calculado: 110 });
   const malo = e1rmDeTest({ peso_levantado: 100, reps_realizadas: 20, rm1_calculado: 110 });
-  ok(cerca(bueno.kg, 110 * 1.04), 'el test de 3 reps se corrige apenas (×1,04)');
-  ok(cerca(malo.kg, 110 * 1.38), 'el de 20 reps se corrige fuerte (×1,38)');
+  ok(cerca(bueno.kg, 110 * 1.11), 'el test de 3 reps se corrige apenas (×1,11)');
+  ok(cerca(malo.kg, 110 * 1.25), 'el de 20 reps se corrige más (×1,25)');
   ok(malo.kg > bueno.kg, 'Y EL DE 20 REPS TERMINA MÁS ALTO, porque su crudo estaba más subestimado');
   ok(bueno.porque && malo.porque, 'los dos dicen por qué');
   ok(/6 repeticiones o menos/.test(bueno.porque), 'y el motivo nombra la banda');
@@ -71,7 +84,7 @@ console.log('\n2. El test se corrige según su calidad, no por igual');
 
   // En esta base rm1_real guarda 0 en lugar de vacío. Ese 0 no es un 1RM.
   const conCero = e1rmDeTest({ rm1_real: 0, rm1_calculado: 80, reps_realizadas: 10 });
-  ok(conCero && cerca(conCero.kg, 80 * 1.27),
+  ok(conCero && cerca(conCero.kg, 80 * 1.09),
     'UN rm1_real EN CERO NO SE TOMA COMO 1RM MEDIDO: en esta base el 0 significa vacío');
 }
 
@@ -104,7 +117,7 @@ console.log('\n4. La reconciliación: gana el más alto');
 {
   // El caso que explica por qué el %1RM medido daba 100%: el test quedó por
   // debajo de lo que la persona ya levanta.
-  const test = { peso_levantado: 40, reps_realizadas: 15, rm1_calculado: 60 }; // → 60×1.38 = 82.8
+  const test = { peso_levantado: 40, reps_realizadas: 15, rm1_calculado: 60 }; // → 60×1.25 = 75
   const historia = [{ peso_real: 80, reps_real: '10' }];                        // → 80×1.333 = 106.7
   const r = e1rmPara({ test, historia });
   ok(r.fuente === 'historia', 'SI LA HISTORIA ES MÁS ALTA, GANA LA HISTORIA');
@@ -229,10 +242,10 @@ console.log('\n7. Epley va y vuelve');
 console.log('\n8. El caso real que motivó todo esto');
 {
   // Promedio real de los tests de 15 reps en la base: 33,5 kg, 1RM 44,0.
-  // Con la corrección: 44 × 1,38 = 60,7.
+  // Con la corrección remedida el 28/12: 44 × 1,25 = 55.
   const test = { peso_levantado: 33.5, reps_realizadas: 15, rm1_calculado: 44 };
   const r = e1rmDeTest(test);
-  ok(cerca(r.kg, 60.7, 0.3), 'el test de 15 reps promedio pasa de 44 a 60,7 kg corregido');
+  ok(cerca(r.kg, 55, 0.3), 'el test de 15 reps promedio pasa de 44 a 55 kg corregido');
   ok(r.confianza.k === 'baja', 'marcado como de confianza baja');
 
   // Antes: se prescribía 73% de 44 = 32 kg para 10-12 reps, cuando la persona
@@ -263,7 +276,7 @@ console.log('\n9. El motor real: sugerirPeso con el 1RM corregido y el piso');
   const r = sugerirPeso('Sentadilla trasera con barra', testMalo, null, '10', {});
   ok(r.fuente === 'test', 'el motor ancla en el test');
   ok(r.rm1Crudo === 44, 'y reporta el 1RM crudo que traía el test');
-  ok(r.factorCorreccion === 1.38, 'EL FACTOR DE LA BANDA BAJA LLEGA AL MOTOR (test de 15 reps)');
+  ok(r.factorCorreccion === 1.25, 'EL FACTOR DE LA BANDA BAJA LLEGA AL MOTOR (test de 15 reps)');
   ok(r.confianzaTest === 'baja', 'con la confianza marcada');
   ok(r.pesoSugerido > 44 * 0.75,
     `Y EL PESO SALE MÁS ALTO QUE CON EL CRUDO (${r.pesoSugerido} kg): el error iba para el lado liviano`);
@@ -284,7 +297,7 @@ console.log('\n9. El motor real: sugerirPeso con el 1RM corregido y el piso');
     peso_levantado: 100, reps_realizadas: 3, rm1_calculado: 110, rm1_real: 0,
     fecha: '2026-12-01', formula: 'epley_brzycki' }];
   const r3 = sugerirPeso('Sentadilla trasera con barra', testBueno, null, '5', {});
-  ok(r3.factorCorreccion === 1.04, 'un test de 3 reps se corrige apenas');
+  ok(r3.factorCorreccion === 1.11, 'un test de 3 reps se corrige apenas');
   ok(r3.confianzaTest === 'alta', 'y queda marcado como de confianza alta');
   ok(!r3.convieneRetestear, 'y no pide retestear');
 

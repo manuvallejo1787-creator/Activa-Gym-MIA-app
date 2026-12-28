@@ -47,13 +47,54 @@
 import { resolverTransferencia } from './transferencia.js';
 
 // ── CONFIANZA DE UN TEST, POR LAS REPETICIONES CON QUE SE HIZO ────────────
+// ─── LOS FACTORES, REMEDIDOS EL 28/12 ─────────────────────────────────────
+//
+// POR QUÉ SE VOLVIERON A MEDIR. Manu, 28/12, sobre Fernanda San Martin: el
+// motor le prescribía 72,5 kg en el Súper Squat habiendo demostrado 50 kg × 15.
+// La sospecha era que el factor corregía de más cuando no hay historia con qué
+// reconciliarlo. Propuse un techo —no pasar del 1RM sin corregir— y lo medí
+// antes de escribirlo: habría cambiado el 83% de las prescripciones con un
+// recorte mediano del 27%, en 74 de los 75 socios. Eso no es una salvaguarda,
+// es apagar la corrección entera. La propuesta se descartó.
+//
+// LO QUE SÍ APARECIÓ AL MEDIR. Cruzando los 8.664 registros de ejecución con
+// peso contra el 1RM crudo del test que ancla cada ejercicio —4.481 pares
+// comparables, el mismo estadístico del 16/12— el factor que hace coincidir el
+// %1RM medido con la tabla NO es el que estaba en el código:
+//
+//   banda del test        medido 28/12   estaba   n      recorrido intercuartil
+//   ≤6 reps  (alta)           1,11        1,04    536    0,86 – 1,79
+//   7-10 rep (media)          1,09        1,27    1371   0,85 – 1,60
+//   11+ reps (baja)           1,25        1,38    2574   0,99 – 1,98
+//
+// O sea que en las dos bandas que cubren el 90% de los tests el código
+// prescribía POR ENCIMA de lo que los socios levantan de verdad: 17% de más en
+// la banda media y 10% en la baja. Medido como desvío de la tabla, eran 11 y 7
+// puntos porcentuales de 1RM.
+//
+// POR QUÉ CAMBIÓ RESPECTO DEL 16/12: aquella medición no veía los tests
+// propios del gimnasio, porque el motor tampoco los veía (se arregló hoy). Los
+// anclajes que salen de un test propio necesitan menos corrección —1,01 en la
+// banda baja contra 1,30 de los estándar— porque la división por su coeficiente
+// ya los sube. Al entrar 359 pares nuevos, la mediana se movió.
+//
+// ALTA Y MEDIA QUEDAN CASI IGUALES (1,11 y 1,09) y no están ordenadas de menor
+// a mayor como uno esperaría. Con estos recorridos intercuartiles no son
+// distinguibles: la lectura honesta es que un test de hasta 10 repeticiones
+// necesita ~1,10 y uno de 11 o más ~1,25. Se dejan los tres valores medidos sin
+// alisarlos, porque alisarlos sería inventar una tendencia que el dato no da.
+//
+// Y LA DISPERSIÓN SIGUE SIENDO EL DATO MÁS IMPORTANTE. El recorrido
+// intercuartil va de 0,85 a 2,00: el factor solo se equivoca en la mitad de los
+// casos. Lo que lo vuelve usable es la reconciliación con la historia del
+// socio, no el factor.
 export const CONFIANZA = {
-  alta:  { k: 'alta',  label: 'alta',          factor: 1.04, maxReps: 6,
-           porque: 'Test de 6 repeticiones o menos. Con este anclaje el %1RM medido coincide con la tabla (87% contra 87%).' },
-  media: { k: 'media', label: 'media',         factor: 1.27, maxReps: 10,
-           porque: 'Test de 7 a 10 repeticiones. El 1RM sale alrededor de 27% bajo; se corrige, pero conviene repetirlo con menos repeticiones.' },
-  baja:  { k: 'baja',  label: 'baja',          factor: 1.38, maxReps: Infinity,
-           porque: 'Test de más de 10 repeticiones. El 1RM sale alrededor de 38% bajo. Se corrige de forma provisoria y se reemplaza apenas haya un test de 10 repeticiones o menos.' },
+  alta:  { k: 'alta',  label: 'alta',          factor: 1.11, maxReps: 6,
+           porque: 'Test de 6 repeticiones o menos: la banda donde el 1RM estimado es más confiable.' },
+  media: { k: 'media', label: 'media',         factor: 1.09, maxReps: 10,
+           porque: 'Test de 7 a 10 repeticiones. Se corrige poco, pero conviene repetirlo con menos repeticiones para apoyar mejor el 1RM.' },
+  baja:  { k: 'baja',  label: 'baja',          factor: 1.25, maxReps: Infinity,
+           porque: 'Test de más de 10 repeticiones. El 1RM sale alrededor de 25% bajo. Se corrige de forma provisoria y se reemplaza apenas haya un test de 10 repeticiones o menos.' },
 };
 
 /** La banda de confianza de un test según sus repeticiones. */
