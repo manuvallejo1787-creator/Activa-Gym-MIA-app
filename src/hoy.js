@@ -130,6 +130,20 @@ const plural = (n, s, p) => `${n} ${n === 1 ? s : p}`;
 export function construirHoy({ gym = [], fisio = [], descartes = [], reportes = [], incidencias = [], puente = [], sueltos = [], cambiosFase = [], planesClinicos = [], pacientesFisio = [], config = {}, hoy = HOY(), topeIndividual = 9 }) {
   const PZ = { ...PLAZOS, screening: config.venc_screening_dias ?? PLAZOS.screening,
     test: config.venc_test_dias ?? PLAZOS.test, aviso: config.aviso_previo_dias ?? PLAZOS.aviso };
+
+  // ── LA BANDEJA AHORA SÍ ES DETERMINISTA ──────────────────────────────────
+  // El encabezado de este archivo dice "mismos datos, misma bandeja", y no era
+  // cierto. El `dias` del módulo toma por defecto la fecha REAL del sistema, no
+  // el parámetro `hoy`. Unos pocos avisos le pasaban `hoy` a mano —los que
+  // escribió alguien que se dio cuenta— y el resto (plan vencido, plan por
+  // vencer, sesiones sin usar, portal abandonado) medía contra el reloj de la
+  // máquina. Lo encontró el arnés del aviso de renovación el 28/12: un plan de
+  // una semana pedía renovación, porque la cuenta se hacía contra diciembre y
+  // no contra la fecha de la prueba.
+  //
+  // En producción `hoy` ES la fecha real, así que esto no cambia ningún aviso
+  // de los que Manu ve. Lo que cambia es que ahora se puede probar.
+  const dias = (desde, hasta = hoy) => diasDesde(desde, hasta);
   const items = [];
   // Estado guardado de cada aviso. `resuelto` y `descartado` lo ocultan hasta
   // la fecha `hasta`; `atendido` y `en_proceso` lo dejan visible CON su marca,
@@ -465,6 +479,88 @@ export function construirHoy({ gym = [], fisio = [], descartes = [], reportes = 
     accion: { label: 'Armar el siguiente', tab: 'constructor', clienteId: c.id },
     porQue: 'Sin plan nuevo, repite el ciclo anterior y deja de progresar.',
   }));
+
+  // ── EL PLAN YA TIENE DEMASIADAS SEMANAS ENCIMA ─────────────────────────
+  //
+  // Manu, 28/12: "Cada vez que un cliente llegue a 8 o 10 semanas de realizado
+  // el plan. Debe aparecer en la pestaña hoy que hay que renovarle el plan".
+  //
+  // POR QUÉ NO ALCANZABA CON EL AVISO DE "PLAN VENCIDO" DE ARRIBA. Ese mira
+  // `fecha_fin_estimada`, y medido el 28/12 sobre los 82 planes activos reales:
+  // 25 —todos los DUP— NO TIENEN fecha de fin. A esos el aviso nunca les
+  // llegaba. Este mira otra cosa: hace cuánto se ESCRIBIÓ el plan, que es el
+  // dato con el que Manu decide rehacerlo, y existe siempre.
+  //
+  // OJO CON EL NÚMERO, Y ESTO HAY QUE MIRARLO. De los planes activos, 47
+  // lineales y 13 de pérdida de grasa están escritos a 16 semanas, 8 de HST a
+  // 8 y 4 de fitness general a 6. O sea que el umbral de 8 semanas contradice
+  // la duración nominal de 60 de los 82 planes. Puede ser correcto igual —la
+  // duración de la plantilla no es la cadencia real de entrega— pero por eso
+  // los dos umbrales viven en centro_config y se cambian sin tocar código.
+  // CUÁNTOS SE MUESTRAN CON NOMBRE Y BOTÓN. Medido el 28/12: hoy entrarían 23
+  // vencidos y 14 en ventana. Treinta y siete renglones no son una bandeja,
+  // son una lista de espera: se llevarían los 9 lugares visibles y taparían
+  // todo lo demás, que es exactamente cómo una bandeja deja de abrirse. Así que
+  // van con nombre y botón los más viejos, y el resto en un renglón con el
+  // total — para que el tamaño real de la cola se vea, sin que la ocupe entera.
+  const TOPE_RENOV_INDIVIDUAL = 5;
+  const SEM_RENOV = config.renov_plan_semanas ?? 8;
+  const SEM_RENOV_VENCIDO = config.renov_plan_vencido_semanas ?? 10;
+  const semanasDePlan = (c) => { const d = dias(c.plan_ultimo_inicio); return d == null ? null : Math.floor(d / 7); };
+
+  {
+    const enVentana = gym
+      .filter(c => c.activo !== false && c.plan_ultimo_inicio)
+      .map(c => ({ c, sem: semanasDePlan(c) }))
+      .filter(x => x.sem != null && x.sem >= SEM_RENOV)
+      .sort((a, b) => b.sem - a.sem);
+
+    const vencidos = enVentana.filter(x => x.sem >= SEM_RENOV_VENCIDO);
+    const porRenovar = enVentana.filter(x => x.sem < SEM_RENOV_VENCIDO);
+
+    // Los más viejos, con nombre y con el botón de armar el siguiente.
+    vencidos.slice(0, TOPE_RENOV_INDIVIDUAL).forEach(({ c, sem }) => add({
+      key: `plan_renovar:${c.id}`, sev: 'atencion', icono: '🔁',
+      titulo: `${nom(c)} lleva ${plural(sem, 'semana', 'semanas')} con el mismo plan`,
+      detalle: `Escrito el ${c.plan_ultimo_inicio}${c.plan_ultimo_nombre ? ` · ${c.plan_ultimo_nombre}` : ''}` +
+               (c.plan_ultimo_fin ? '' : ' · sin fecha de fin cargada') +
+               (c.test_ultimo ? ` · último test ${c.test_ultimo}` : ' · sin test de fuerza'),
+      rank: 100 + sem,   // por encima de los demás avisos de atención
+      accion: { label: 'Armar el siguiente', tab: 'constructor', clienteId: c.id },
+      porQue: `Pasó ${plural(sem, 'semana', 'semanas')} con el mismo estímulo. Sin plan nuevo repite el ciclo anterior y deja de progresar.`,
+    }));
+
+    // El resto de los vencidos: un renglón con el total y la lista detrás.
+    const resto = vencidos.slice(TOPE_RENOV_INDIVIDUAL);
+    if (resto.length) add({
+      key: 'plan_renovar_resto', sev: 'atencion', icono: '🔁', agrupado: true,
+      titulo: `Otros ${plural(resto.length, 'socio', 'socios')} con el plan para rehacer`,
+      detalle: resto.slice(0, 5).map(x => `${nom(x.c)} (${x.sem} sem)`).join(' · ') +
+               (resto.length > 5 ? ` y ${resto.length - 5} más` : ''),
+      lista: resto.map(x => ({ id: x.c.id, nombre: `${nom(x.c)} — ${plural(x.sem, 'semana', 'semanas')}` })),
+      rank: 99,
+      porQue: `Todos pasaron las ${SEM_RENOV_VENCIDO} semanas. Están acá en un solo renglón para que la cola se vea entera sin tapar el resto de la bandeja.`,
+    });
+
+    // Los que entran en ventana pero todavía no vencieron: un solo renglón.
+    if (porRenovar.length) add({
+      key: 'plan_renovar_ventana', sev: 'atencion', icono: '📝',
+      agrupado: porRenovar.length > 1,
+      titulo: porRenovar.length === 1
+        ? `Toca renovarle el plan a ${nom(porRenovar[0].c)}`
+        : `${plural(porRenovar.length, 'socio llega', 'socios llegan')} a las ${SEM_RENOV} semanas de plan`,
+      detalle: porRenovar.slice(0, 5).map(x => `${nom(x.c)} (${x.sem} sem)`).join(' · ') +
+               (porRenovar.length > 5 ? ` y ${porRenovar.length - 5} más` : ''),
+      lista: porRenovar.length > 1
+        ? porRenovar.map(x => ({ id: x.c.id, nombre: `${nom(x.c)} — ${plural(x.sem, 'semana', 'semanas')}` }))
+        : null,
+      rank: 98,
+      accion: porRenovar.length === 1
+        ? { label: 'Armar el siguiente', tab: 'constructor', clienteId: porRenovar[0].c.id }
+        : { label: 'Ver clientes', tab: 'clientes' },
+      porQue: `A las ${SEM_RENOV} semanas conviene cerrar el ciclo con test y escribir el siguiente, para que el plan nuevo salga de datos nuevos y no de los de hace dos meses.`,
+    });
+  }
 
   // Plan por vencer: hay tiempo de cerrar el ciclo con una mini evaluación.
   gym.filter(c => { const d = dias(c.plan_vence); return d != null && d <= 0 && d >= -14; }).forEach(c => add({

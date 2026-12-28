@@ -1,5 +1,5 @@
 import { resolverTransferencia, estimacionConservadora } from "./transferencia.js";
-import { e1rmDeTest, e1rmDeHistoria } from "./cargas.js";
+import { e1rmDeTest, e1rmDeHistoria, anclaParaTest } from "./cargas.js";
 // planificacion.js — Sistemas de periodización + Tests de fuerza máxima
 // Fuente única de verdad para toda la planificación a largo plazo
 
@@ -643,16 +643,17 @@ export const sugerirPeso = (nombreEjercicio, testsCliente = [], fasePlan = null,
       cierreSet: 'La serie termina cuando cae el rendimiento (altura, velocidad o técnica), no al completar las reps.',
     };
     if (p.base === 'test' && tr.testId) {
-      const last = testsCliente
-        .filter(t => t.test_id === tr.testId)
-        .sort((a, b) => new Date(b.fecha) - new Date(a.fecha))[0];
+      // EL ANCLA MIRA TAMBIÉN LOS TESTS PROPIOS. Buscar `test_id === tr.testId`
+      // dejaba afuera los 72 tests a medida (ct1/ct2/ct3) de 42 socios.
+      const ancla = anclaParaTest({ tests: testsCliente, testId: tr.testId });
+      const last = ancla?.test || null;
       // EL 1RM VA CORREGIDO. El 16/12 se midió sobre 8.060 registros que el crudo
     // subestima: 27% en los tests de 7-10 repeticiones y 38% en los de más de
     // 10, porque el 74% de los tests se hizo a 10 reps o más y Epley
     // extrapolado desde ahí queda corto. Leer el crudo hacía que el motor
     // prescribiera liviano, que es lo que Manu venía corrigiendo a mano.
-    const e1rm = last ? e1rmDeTest(last) : null;
-    const rm1Test = e1rm ? e1rm.kg : NaN;
+    const e1rm = ancla?.e1rm || null;
+    const rm1Test = ancla ? ancla.kg : NaN;
       if (rm1Test && !isNaN(rm1Test)) {
         const bajo = rm1Test * tr.coef * p.min / 100;
         const alto = rm1Test * tr.coef * p.max / 100;
@@ -691,16 +692,23 @@ export const sugerirPeso = (nombreEjercicio, testsCliente = [], fasePlan = null,
 
   // ── 1) TEST × TRANSFERENCIA ───────────────────────────────────────────────
   if (tr && tr.testId && testsCliente.length) {
-    const testData = testsCliente.filter(t => t.test_id === tr.testId)
-      .sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-    const last = testData[0];
+    // EL ANCLA MIRA TAMBIÉN LOS TESTS PROPIOS DEL GIMNASIO. Hasta el 28/12 esto
+    // era `filter(t => t.test_id === tr.testId)`, que sólo veía los 7 tests
+    // estándar. Los tests a medida que Manu arma por socio (ct1, ct2, ct3)
+    // quedaban invisibles: 72 tests de 42 socios, y 17 socios sin ningún ancla
+    // de pierna. Fernanda San Martin testeó la sentadilla en Súper Squat y el
+    // motor seguía sin darle peso, porque su test está guardado como `ct1`.
+    const ancla = anclaParaTest({ tests: testsCliente, testId: tr.testId });
+    const last = ancla?.test || null;
     // EL 1RM VA CORREGIDO. El 16/12 se midió sobre 8.060 registros que el crudo
     // subestima: 27% en los tests de 7-10 repeticiones y 38% en los de más de
     // 10, porque el 74% de los tests se hizo a 10 reps o más y Epley
     // extrapolado desde ahí queda corto. Leer el crudo hacía que el motor
     // prescribiera liviano, que es lo que Manu venía corrigiendo a mano.
-    const e1rm = last ? e1rmDeTest(last) : null;
-    let rm1Test = e1rm ? e1rm.kg : NaN;
+    const e1rm = ancla?.e1rm || null;
+    // `ancla.kg` ya viene en la unidad del test estándar: si salió de un test
+    // propio, la conversión por su coeficiente ya está hecha.
+    let rm1Test = ancla ? ancla.kg : NaN;
     // EL PISO QUE DA LA PROPIA HISTORIA. Manu, 16/12: "y por su propia
     // historia de pesos y repeticiones". Si el socio ya completó una serie que
     // implica un 1RM más alto que el del test, el test quedó corto y lo
@@ -741,17 +749,26 @@ export const sugerirPeso = (nombreEjercicio, testsCliente = [], fasePlan = null,
         // De dónde salió el 1RM que se usó, para poder auditarlo sin abrir la
         // base: la confianza del test, si se corrigió y por cuánto, y si la
         // propia historia lo levantó.
-        confianzaTest: e1rm?.confianza?.k || null,
+        confianzaTest: (ancla?.confianza || e1rm?.confianza)?.k || null,
         rm1Crudo: e1rm ? Math.round(e1rm.crudo * 10) / 10 : null,
         factorCorreccion: e1rm?.factor ?? null,
+        // De qué test salió el ancla: el estándar del patrón o uno propio del
+        // gimnasio. Se muestra, porque un peso que sale de "Sentadillas Súper
+        // Squat" y uno que sale de la sentadilla con barra no son lo mismo.
+        anclaVia: ancla?.via || null,
+        anclaNombre: ancla?.via === 'propio' ? ancla.nombrePropio : null,
+        anclaCoefTest: ancla?.coefTest ?? null,
         pisoHistoria: pisoHistoria
           ? { kg: Math.round(pisoHistoria.kg * 10) / 10, peso: pisoHistoria.serie?.peso, reps: pisoHistoria.serie?.reps }
           : null,
         convieneRetestear: Boolean(pisoHistoria) || (e1rm && e1rm.confianza?.k !== 'alta'),
         explicacion: (() => {
+          const deDonde = ancla?.via === 'propio'
+            ? `tu test propio "${ancla.nombrePropio}"`
+            : `el test de ${tr.testNombre}`;
           const base = tr.coef === 1
-            ? `${pct}% del 1RM de ${tr.testNombre} (${Math.round(rm1Test)} kg)`
-            : `${tr.testNombre} ${Math.round(rm1Test)} kg × ${tr.coef} (${tr.nota || 'transferencia'}) → ${pct}% para ${repsTarget} reps`;
+            ? `${pct}% del 1RM de ${deDonde} (${Math.round(rm1Test)} kg)`
+            : `${deDonde} ${Math.round(rm1Test)} kg × ${tr.coef} (${tr.nota || 'transferencia'}) → ${pct}% para ${repsTarget} reps`;
           if (pisoHistoria) return base + `. El 1RM no sale del test (${Math.round(pisoHistoria.antes)} kg) sino de lo que ya levantó: ${pisoHistoria.serie?.reps} reps con ${pisoHistoria.serie?.peso} kg.`;
           if (e1rm && e1rm.factor !== 1) return base + `. Corregido desde ${Math.round(e1rm.crudo)} kg porque el test fue de ${e1rm.reps} reps (confianza ${e1rm.confianza.label}).`;
           return base;

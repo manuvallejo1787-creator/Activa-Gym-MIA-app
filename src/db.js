@@ -1034,11 +1034,24 @@ export function useRehabProtocolos() {
 // está disponible, cae a localStorage como antes (mismo fallback general
 // del resto de la app) para no romper el modo local.
 const DEFAULT_CONFIG={gymName:'ACTIVA',gymSub:'FITNESS CLUB',logoImg:null,colorPrimary:'#CC0000',colorBg:'#1a1a1a',telAviso:''}
+// ── LOS PLAZOS DEL CENTRO VIAJAN CON LA CONFIGURACIÓN ──────────────────────
+// Estas cinco columnas existían en centro_config y NUNCA llegaban al código:
+// el mapeo sólo pasaba marca y teléfono, así que `config.venc_screening_dias`
+// era siempre undefined y hoy.js caía a su valor por defecto. El comentario
+// "se pueden cambiar en centro_config sin tocar código" era falso desde que se
+// escribió. Se arregla acá, con los dos umbrales nuevos de renovación de plan.
+const PLAZOS_CONFIG=['venc_screening_dias','venc_test_dias','aviso_previo_dias','renov_plan_semanas','renov_plan_vencido_semanas'];
 function mapConfigFromDB(r){
-  return{gymName:r.gym_name||DEFAULT_CONFIG.gymName,gymSub:r.gym_sub||DEFAULT_CONFIG.gymSub,logoImg:r.logo_img||null,colorPrimary:r.color_primary||DEFAULT_CONFIG.colorPrimary,colorBg:r.color_bg||DEFAULT_CONFIG.colorBg,telAviso:r.tel_aviso||''}
+  const plazos={};
+  for(const k of PLAZOS_CONFIG) if(r[k]!=null) plazos[k]=r[k];
+  return{gymName:r.gym_name||DEFAULT_CONFIG.gymName,gymSub:r.gym_sub||DEFAULT_CONFIG.gymSub,logoImg:r.logo_img||null,colorPrimary:r.color_primary||DEFAULT_CONFIG.colorPrimary,colorBg:r.color_bg||DEFAULT_CONFIG.colorBg,telAviso:r.tel_aviso||'',...plazos}
 }
 function mapConfigToDB(c){
-  return{id:'default',gym_name:c.gymName,gym_sub:c.gymSub,logo_img:c.logoImg||null,color_primary:c.colorPrimary,color_bg:c.colorBg,tel_aviso:c.telAviso||'',updated_at:new Date().toISOString()}
+  // Sólo se escriben los plazos que tienen valor: mandar null pisaría el valor
+  // por defecto de la columna con un vacío explícito.
+  const plazos={};
+  for(const k of PLAZOS_CONFIG) if(c[k]!=null) plazos[k]=c[k];
+  return{id:'default',gym_name:c.gymName,gym_sub:c.gymSub,logo_img:c.logoImg||null,color_primary:c.colorPrimary,color_bg:c.colorBg,tel_aviso:c.telAviso||'',...plazos,updated_at:new Date().toISOString()}
 }
 function readLocalConfig(){
   try{const saved=localStorage.getItem('activa_brand');return saved?JSON.parse(saved):DEFAULT_CONFIG}

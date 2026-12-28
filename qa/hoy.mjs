@@ -235,6 +235,80 @@ console.log('\n7. La bandeja sin riel sigue funcionando igual');
     'sin incidencias, el reporte crudo es el único aviso de la molestia');
   ok(H.riel.pendientes === 0 && H.riel.cronicos.length === 0, 'y el resumen del riel queda vacío sin romperse');
 }
+// ─────────────────────────────────────────────────────────────────────────
+// EL AVISO DE RENOVACIÓN DE PLAN
+//
+// Manu, 28/12: "Cada vez que un cliente llegue a 8 o 10 semanas de realizado el
+// plan. Debe aparecer en la pestaña hoy que hay que renovarle el plan".
+//
+// Lo que esta parte cuida, en orden de lo que cuesta si falla:
+//
+// 1. QUE AVISE AUNQUE EL PLAN NO TENGA FECHA DE FIN. Es el caso de los 25
+//    planes DUP de la base: el aviso de "plan vencido" nunca les llegaba.
+// 2. QUE NO SE CONVIERTA EN UNA PARED. Medido el 28/12: hoy entrarían 37. Si
+//    entran como 37 renglones se llevan los 9 lugares visibles y la bandeja
+//    deja de servir — que es el modo conocido en que una bandeja se abandona.
+// 3. QUE EL TOTAL SE VEA IGUAL. Esconder la cola es peor que mostrarla: el
+//    renglón agrupado tiene que decir cuántos son.
+// 4. QUE LOS UMBRALES SEAN CONFIGURABLES. 8 semanas contradice la duración
+//    nominal de 60 de los 82 planes activos, así que el número va a cambiar.
+console.log('\nX. El aviso de renovación de plan');
+{
+  const conPlan = (id, nombre, inicio, extra = {}) =>
+    cli(id, nombre, { plan_ultimo_inicio: inicio, plan_ultimo_nombre: 'Plan ' + nombre, planes_activos: 1, ...extra });
+
+  // 2026-10-30 menos 8 semanas = 2026-09-04; menos 10 = 2026-08-21.
+  {
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-10-20')] });
+    ok(!H.visibles.some(x => String(x.key).startsWith('plan_renovar')),
+      'un plan de 1 semana no pide renovación');
+  }
+  {
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-01')] });
+    const it = [...H.visibles, ...H.ocultos].find(x => String(x.key).startsWith('plan_renovar'));
+    ok(!!it, 'a las 8 semanas sí aparece');
+    ok(/Maicol/.test(it?.titulo || ''), 'con nombre, porque es uno solo');
+    ok(it?.accion?.tab === 'constructor', 'y el botón lleva directo a armar el siguiente');
+  }
+  {
+    // Sin fecha de fin: el aviso viejo de "plan vencido" no puede verlo.
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-08-01', { plan_vence: null })] });
+    const it = [...H.visibles, ...H.ocultos].find(x => x.key === 'plan_renovar:c1');
+    ok(!!it, 'un plan sin fecha de fin igual avisa: es el caso de los 25 planes DUP');
+    ok(/sin fecha de fin/.test(it?.detalle || ''), 'y el detalle dice que no tiene fecha de fin cargada');
+    ok(!H.visibles.some(x => x.key === 'plan_vencido:c1'),
+      'y el aviso viejo de plan vencido, en efecto, no dispara para ese caso');
+  }
+  {
+    // Doce socios con el plan vencido: no pueden entrar como doce renglones.
+    const muchos = Array.from({ length: 12 }, (_, i) => conPlan('c' + i, 'Socio' + i, '2026-07-15'));
+    const H = B({ gym: muchos });
+    const individuales = [...H.visibles, ...H.ocultos].filter(x => /^plan_renovar:/.test(x.key));
+    const resto = [...H.visibles, ...H.ocultos].find(x => x.key === 'plan_renovar_resto');
+    ok(individuales.length === 5, 'sólo los 5 más viejos van con nombre y botón');
+    ok(!!resto, 'y el resto entra en un solo renglón');
+    ok(resto && /7/.test(resto.titulo), 'que dice cuántos son los otros, sin esconder la cola');
+    ok(resto && resto.lista.length === 7, 'y trae la lista completa detrás de "ver quiénes"');
+  }
+  {
+    // Los umbrales se cambian sin tocar código.
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-20')],
+      config: { renov_plan_semanas: 5, renov_plan_vencido_semanas: 7 } });
+    ok([...H.visibles, ...H.ocultos].some(x => String(x.key).startsWith('plan_renovar')),
+      'con el umbral en 5 semanas, un plan de 5 semanas ya avisa');
+    const H2 = B({ gym: [conPlan('c1', 'Maicol', '2026-09-20')],
+      config: { renov_plan_semanas: 20 } });
+    ok(!H2.visibles.some(x => String(x.key).startsWith('plan_renovar')),
+      'y con el umbral en 20 no avisa: el número manda desde la configuración');
+  }
+  {
+    // Un socio dado de baja no pide plan nuevo.
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-07-15', { activo: false })] });
+    ok(!H.visibles.some(x => String(x.key).startsWith('plan_renovar')),
+      'un socio dado de baja no aparece para renovar');
+  }
+}
+
 {
   const H = construirHoy({ hoy: HOY });
   ok(H.todoAlDia === true, 'sin ningún dato la bandeja dice que no hay nada, no se cae');

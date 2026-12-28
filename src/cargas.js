@@ -40,6 +40,12 @@
 // demostrado.
 // ═══════════════════════════════════════════════════════════════════════════
 
+// Las reglas de transferencia son las que traducen un NOMBRE de ejercicio a un
+// patrón. Acá se usan para que un test propio del gimnasio (ct1, ct2, ct3)
+// pueda anclar un patrón igual que uno estándar. transferencia.js no importa
+// nada, así que no hay ciclo.
+import { resolverTransferencia } from './transferencia.js';
+
 // ── CONFIANZA DE UN TEST, POR LAS REPETICIONES CON QUE SE HIZO ────────────
 export const CONFIANZA = {
   alta:  { k: 'alta',  label: 'alta',          factor: 1.04, maxReps: 6,
@@ -136,6 +142,112 @@ export function e1rmDeHistoria(registros = [], { desde = null } = {}) {
     crudo: mejor.kg, serie: mejor,
     porque: `Completó ${mejor.reps} repeticiones con ${mejor.peso} kg${mejor.fecha ? ' el ' + mejor.fecha : ''}. Eso no es una estimación: su 1RM no puede ser menor que lo que esa serie implica.`,
   };
+}
+
+// ── 2b) EL TEST QUE ANCLA UN PATRÓN, INCLUIDOS LOS PROPIOS DEL GIMNASIO ────
+//
+// EL AGUJERO QUE TAPA ESTO. Manu, 28/12, sobre Fernanda San Martin: "se testeó
+// ese mismo ejercicio y ni así me da el peso sugerido validado por el test".
+// Era cierto y no era el modelo de carga: el motor buscaba el test con
+// `test_id === 'squat'` y el de Fernanda está guardado como `ct1`, que es el
+// hueco de test a medida. Nunca coincidía, así que caía a la estimación
+// conservadora o a nada.
+//
+// EL TAMAÑO DEL AGUJERO, MEDIDO EL 28/12 SOBRE LA BASE: 72 de los 539 tests son
+// propios, y los tiene 42 de los 75 socios con test. Diecisiete socios NO
+// tienen test estándar de sentadilla y sí uno propio: para ellos TODO el tren
+// inferior estaba sin ancla. No era un caso raro: es más de la mitad del
+// padrón.
+//
+// CÓMO SE RESUELVE, SIN INVENTAR UN MAPA NUEVO. El nombre del test propio viaja
+// en la misma fila (`test_nombre`), así que se lo pasa por las mismas reglas de
+// transferencia que ya resuelven cualquier ejercicio. "Sentadillas Súper Squat"
+// resuelve a (squat, coef 1,00); "Jalón al pecho prono" a (pull_ups, 0,75).
+// Verificado el 28/12 contra los 30 nombres distintos de test propio que hay en
+// la base: los 30 resuelven. Ninguno queda afuera.
+//
+// LA DIVISIÓN Y SU RIESGO. Para llevar el test propio a la unidad del test
+// estándar hay que DIVIDIR por su coeficiente, y dividir amplifica el error:
+// un jalón de 40 kg se convierte en una dominada de 53. Por eso:
+//   · coeficiente 1 → el test propio ES el patrón, sin conversión. Confianza intacta.
+//   · coeficiente ≠ 1 → se usa, pero baja un escalón de confianza.
+//   · un test estándar del mismo patrón SIEMPRE le gana a uno propio.
+// Y el caso más común cancela la división sola: cuando el ejercicio que se
+// prescribe es el mismo que el testeado, el coeficiente entra y sale, y el
+// número que queda es exactamente el que se midió.
+export const TESTS_ESTANDAR = ['squat', 'deadlift', 'bench', 'press_mil', 'hip_thrust', 'pull_ups', 'remo_apoyo'];
+export const esTestEstandar = (id) => TESTS_ESTANDAR.includes(String(id || ''));
+
+/** El mejor test del socio para anclar un patrón, mirando también los propios.
+ *  `kg` viene en la unidad del test ESTÁNDAR, lista para multiplicar por el
+ *  coeficiente del ejercicio que se va a prescribir. */
+export function anclaParaTest({ tests = [], testId = null } = {}) {
+  if (!testId || !Array.isArray(tests) || !tests.length) return null;
+
+  const candidatos = [];
+  for (const t of tests) {
+    if (!t) continue;
+
+    // 1) El test estándar del propio patrón: medida directa, sin conversión.
+    if (t.test_id === testId) {
+      const e = e1rmDeTest(t);
+      if (e && e.kg > 0) {
+        candidatos.push({ test: t, e1rm: e, kg: e.kg, coefTest: 1, via: 'directo', rango: 0 });
+      }
+      continue;
+    }
+
+    // Otro test estándar no opina sobre este patrón.
+    if (esTestEstandar(t.test_id)) continue;
+
+    // 2) Un test propio cuyo nombre cae en este mismo patrón.
+    const tr = resolverTransferencia(t.test_nombre || '');
+    if (!tr || tr.testId !== testId) continue;
+    if (!(tr.coef > 0) || tr.modo === 'corporal') continue;
+
+    const e = e1rmDeTest(t);
+    if (!e || !(e.kg > 0)) continue;
+
+    candidatos.push({
+      test: t, e1rm: e, kg: e.kg / tr.coef, coefTest: tr.coef, via: 'propio',
+      rango: tr.coef === 1 ? 1 : 2,
+      nombrePropio: t.test_nombre || null,
+      notaTransferencia: tr.nota || null,
+      // Dividir por un coeficiente distinto de 1 amplifica el error: se baja un
+      // escalón de confianza respecto del que traía el test por sus reps.
+      confianza: tr.coef === 1 ? e.confianza : bajarConfianza(e.confianza),
+    });
+  }
+
+  if (!candidatos.length) return null;
+  candidatos.sort((a, b) => a.rango - b.rango || new Date(b.test.fecha || 0) - new Date(a.test.fecha || 0));
+
+  const g = candidatos[0];
+  return {
+    ...g,
+    confianza: g.confianza || g.e1rm.confianza,
+    porque: g.via === 'directo'
+      ? g.e1rm.porque
+      : `El ancla sale de un test propio del gimnasio: ${g.nombrePropio}${g.coefTest === 1
+          ? ', que es el mismo patrón, así que entra sin conversión.'
+          : ` (coeficiente ${g.coefTest}${g.notaTransferencia ? ' — ' + g.notaTransferencia : ''}), convertido al patrón. La conversión agranda el error, por eso baja la confianza.`} ${g.e1rm.porque}`,
+  };
+}
+
+/** Un escalón menos de confianza. Nunca sube. */
+function bajarConfianza(c) {
+  if (!c) return CONFIANZA.baja;
+  if (c.k === 'alta') return CONFIANZA.media;
+  return CONFIANZA.baja;
+}
+
+/** El id estándar que gobierna un test, sea estándar o propio del gimnasio.
+ *  Sin esto, los controles que dependen del patrón (¿conviene testear?) no
+ *  pueden opinar sobre un test propio — y la mayoría de los de pierna lo son. */
+export function testEstandarDe(testId, nombre) {
+  if (esTestEstandar(testId)) return testId;
+  const tr = resolverTransferencia(nombre || '');
+  return tr && tr.testId ? tr.testId : null;
 }
 
 // ── 3) LA RECONCILIACIÓN ───────────────────────────────────────────────────
@@ -296,9 +408,16 @@ export const ASIMETRIA_CM = 4;
  *  justo donde ya hay un déficit. Por eso esto vale más que cualquier factor
  *  de corrección.
  */
-export function convieneTestear({ testId = null, patron = null, calidad = [], yBalance = null } = {}) {
+export function convieneTestear({ testId = null, nombre = null, patron = null, calidad = [], yBalance = null } = {}) {
   const señales = [];
-  const mapa = testId ? PATRON_DEL_TEST[testId] : null;
+  // LOS TESTS PROPIOS TAMBIÉN TIENEN PATRÓN. Hasta el 28/12 esto leía
+  // PATRON_DEL_TEST[testId] directo: con un test a medida (ct1, ct2, ct3) no
+  // encontraba nada, devolvía "adelante" y el control no se aplicaba. Y en esta
+  // base la mayoría de los tests de pierna SON propios — 17 socios no tienen
+  // otro. O sea: el freno que se puso el 16/12 casi no llegaba a funcionar
+  // donde más hace falta, que es la sentadilla.
+  const idEfectivo = testEstandarDe(testId, nombre);
+  const mapa = idEfectivo ? PATRON_DEL_TEST[idEfectivo] : null;
 
   // Qué patrones hay que mirar: los del test, o el que venga suelto.
   const aMirar = mapa ? mapa.patrones : (patron ? [patron] : []);

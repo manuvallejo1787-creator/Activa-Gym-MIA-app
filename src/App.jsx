@@ -1309,8 +1309,13 @@ const FuerzaFormComp=({pac,editingTest,saveTest,onClose,allTests,brand,s})=>{
     const veredictoTest=useMemo(()=>{
       const cm=calcCalidadMovimiento(pac?.screening||{});
       const yb=calcYBalance(pac?.screening||{});
-      return convieneTestear({ testId:form.test_id, calidad:cm.detalle||[], yBalance:yb });
-    },[pac,form.test_id]);
+      // El NOMBRE va además del id: con un test propio del gimnasio (ct1, ct2,
+      // ct3) el id no dice qué patrón es, y el nombre sí. Sin esto el freno no
+      // se aplicaba en los tests a medida, que son la mayoría de los de pierna.
+      const nom=(allTests||TESTS_FUERZA).find(t=>t.id===form.test_id)?.nombre
+        ||TESTS_FUERZA.find(t=>t.id===form.test_id)?.nombre||form.test_nombre||'';
+      return convieneTestear({ testId:form.test_id, nombre:nom, calidad:cm.detalle||[], yBalance:yb });
+    },[pac,form.test_id,form.test_nombre,allTests]);
     // En 'advierte' se puede seguir, pero a propósito y dejando registro.
     const [asumeRiesgo,setAsumeRiesgo]=useState(false);
     useEffect(()=>{setAsumeRiesgo(false);},[form.test_id]);
@@ -2751,11 +2756,30 @@ const ClientWizardModal=({clientWizard,saveClient,completarAlta,setClientWizard,
       // Sin esto, el checkpoint compara números de métodos distintos y pinta
       // de verde un cambio de instrumento.
       const scSellado=sellarMetodos(sc);
-      const snapshot={id:genId('scr'),fecha:fechaEval,screening:scSellado,nivel:sc.nivelAsignado,semaforo:sc.semaforoAsignado};
+      // ── LA FASE Y EL SEMÁFORO NUNCA SE PISAN CON VACÍO ────────────────────
+      // Manu, 17/12, cerrando la evaluación de Jessica Lambrechts: "Cannot read
+      // properties of undefined (reading 'color')".
+      //
+      // Su screening no tiene asignada la fase del método. Esto escribía
+      // `nivel: undefined`; Supabase descarta las claves vacías, así que la base
+      // conservó el valor anterior y los datos quedaron intactos — pero la
+      // pantalla se quedó con la fase en vacío, fue a buscar su color en la
+      // tabla de fases, no lo encontró, y como esa lectura está fuera de todo
+      // límite de error se llevó puesta la aplicación entera.
+      //
+      // Medido sobre la base el 17/12: de 113 socios activos, los únicos dos
+      // expuestos eran Jessica y Melanie Hellbusch.
+      //
+      // El orden importa: lo asignado en esta evaluación, si no lo que el socio
+      // ya tenía, y recién al final el valor por defecto. Un screening sin fase
+      // asignada NO puede degradar a alguien que ya estaba en otra fase.
+      const nivelFinal=sc.nivelAsignado||form.nivel||'activa';
+      const semaforoFinal=sc.semaforoAsignado||form.semaforo||'pendiente';
+      const snapshot={id:genId('scr'),fecha:fechaEval,screening:scSellado,nivel:nivelFinal,semaforo:semaforoFinal};
       const saved={
         ...form,
-        nivel:sc.nivelAsignado,
-        semaforo:sc.semaforoAsignado,
+        nivel:nivelFinal,
+        semaforo:semaforoFinal,
         restricciones:resText,
         restricciones_flags:flags,
         fechaEval,
@@ -3488,10 +3512,19 @@ const ClientWizardModal=({clientWizard,saveClient,completarAlta,setClientWizard,
             <div style={{marginTop:14,background:'#F0FDF4',border:'1px solid #86EFAC',borderRadius:8,padding:'12px 14px'}}>
               <div style={{fontSize:12,fontWeight:700,marginBottom:6}}>Resumen del alta</div>
               <div style={{display:'flex',gap:16,flexWrap:'wrap'}}>
-                <div><div style={{fontSize:9,color:G3,textTransform:'uppercase'}}>Nivel</div><div style={{fontSize:13,fontWeight:700,color:NIVEL[sc.nivelAsignado]?.color}}>{NIVEL[sc.nivelAsignado]?.label}</div></div>
-                <div><div style={{fontSize:9,color:G3,textTransform:'uppercase'}}>Semáforo</div><div style={{fontSize:13,fontWeight:700,color:SF[sc.semaforoAsignado]?.color}}>{SF[sc.semaforoAsignado]?.emoji} {SF[sc.semaforoAsignado]?.label}</div></div>
+                <div><div style={{fontSize:9,color:G3,textTransform:'uppercase'}}>Nivel</div><div style={{fontSize:13,fontWeight:700,color:NIVEL[sc.nivelAsignado]?.color||G3}}>{NIVEL[sc.nivelAsignado]?.label||'⚠ sin asignar'}</div></div>
+                <div><div style={{fontSize:9,color:G3,textTransform:'uppercase'}}>Semáforo</div><div style={{fontSize:13,fontWeight:700,color:SF[sc.semaforoAsignado]?.color||G3}}>{SF[sc.semaforoAsignado]?.emoji||'⚠'} {SF[sc.semaforoAsignado]?.label||'sin asignar'}</div></div>
                 <div><div style={{fontSize:9,color:G3,textTransform:'uppercase'}}>Restricciones activas</div><div style={{fontSize:12,fontWeight:700}}>{[sc.restriccionImpacto==='si'&&'Impacto',sc.restriccionOverhead==='si'&&'Overhead',sc.restriccionCargaAxial==='si'&&'Carga axial',sc.otraRestriccion].filter(Boolean).join(', ')||'Ninguna'}</div></div>
               </div>
+              {/* EL CAMPO EN BLANCO NO DICE QUÉ VA A PASAR AL GUARDAR. Era el caso
+                  de Jessica: sin fase asignada, el alta guardaba igual y la ficha
+                  reventaba. Ahora el resumen avisa antes, y aclara que no se le
+                  borra la fase que ya tenía. */}
+              {!NIVEL[sc.nivelAsignado]&&(
+                <div style={{marginTop:10,background:'#FEF3C7',border:'1px solid #FCD34D',borderRadius:6,padding:'8px 10px',fontSize:11,color:'#92400E'}}>
+                  ⚠ Falta asignar la fase del método (paso de nivel). Se puede cerrar igual: el socio conserva la fase que ya tenía{form.nivel?` — ${NIVEL[form.nivel]?.label||form.nivel}`:', o entra en Activa'}.
+                </div>
+              )}
             </div>
           </div>
           );
@@ -3559,8 +3592,13 @@ const ClientWizardModal=({clientWizard,saveClient,completarAlta,setClientWizard,
 // setSession suelto, este botón era el noveno lugar que se olvidaba.
 const SemaforoBanner=({cliente,vincularCliente,s})=>{
     if(!cliente)return null;
-    const sf=SF[cliente.semaforo];
-    const nv=NIVEL[cliente.nivel];
+    // UNA FICHA CON UN DATO RARO TIENE QUE VERSE RARA, NO TUMBAR LA APP.
+    // Estas dos lecturas sin red fueron las que rompieron la aplicación entera
+    // al cerrar la evaluación de Jessica (17/12). El origen ya está tapado más
+    // arriba, pero el blindaje queda: un valor inesperado en un socio no puede
+    // dejar a los otros 112 sin app.
+    const sf=SF[cliente.semaforo]||SF.pendiente;
+    const nv=NIVEL[cliente.nivel]||NIVEL.activa;
     return(
       <div style={{background:sf.bg,border:`1.5px solid ${sf.border}`,borderRadius:8,padding:'10px 14px',marginBottom:10,display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:12}}>
         <div style={{display:'flex',alignItems:'center',gap:10}}>
@@ -4538,7 +4576,7 @@ export default function App(){
       </section>`;
     }
 
-    const sfBanner=activeClient?`<div class="sf" style="background:${SF[activeClient.semaforo].bg};border:1px solid ${SF[activeClient.semaforo].border};"><strong>${SF[activeClient.semaforo].emoji} SEMÁFORO ${SF[activeClient.semaforo].label}</strong>${activeClient.restricciones?` · ${activeClient.restricciones}`:''}</div>`:'';
+    const sfBanner=activeClient?`<div class="sf" style="background:${(SF[activeClient.semaforo]||SF.pendiente).bg};border:1px solid ${(SF[activeClient.semaforo]||SF.pendiente).border};"><strong>${(SF[activeClient.semaforo]||SF.pendiente).emoji} SEMÁFORO ${(SF[activeClient.semaforo]||SF.pendiente).label}</strong>${activeClient.restricciones?` · ${activeClient.restricciones}`:''}</div>`:'';
     const logoHtml=brand.logoImg
       ?`<div style="display:flex;align-items:center;gap:12px"><img src="${brand.logoImg}" style="height:46px;object-fit:contain;flex-shrink:0;"/><div><div style="font-family:Arial Black,Arial,sans-serif;font-weight:900;font-size:20px;color:${brand.colorPrimary};letter-spacing:2px;line-height:1">${brand.gymName}</div><div style="font-size:9px;color:#888;letter-spacing:3.5px;margin-top:3px">${brand.gymSub}</div></div></div>`
       :`<div><div style="font-size:20px;font-weight:900;color:${brand.colorPrimary};letter-spacing:2px;">${brand.gymName}</div><div style="font-size:9px;color:#888;letter-spacing:4px;">${brand.gymSub}</div></div>`;
@@ -4565,7 +4603,7 @@ export default function App(){
       <div class="hdr"><div>${logoHtml}</div>
         <div style="text-align:right">
           <div style="font-size:16px;font-weight:800;color:#111">${planNom}</div>
-          <div style="font-size:10px;color:#666;margin-top:3px">Cliente: ${session.cliente||'—'}${activeClient?` · Nivel: ${NIVEL[activeClient.nivel].label}`:''} · Inicio: ${session.fecha} · ${diasConBloques.length} sesión/es por semana</div>
+          <div style="font-size:10px;color:#666;margin-top:3px">Cliente: ${session.cliente||'—'}${activeClient?` · Nivel: ${NIVEL[activeClient.nivel]?.label||'sin asignar'}`:''} · Inicio: ${session.fecha} · ${diasConBloques.length} sesión/es por semana</div>
         </div>
       </div>
       ${sfBanner}
@@ -4641,7 +4679,7 @@ export default function App(){
     const html=`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${nombreBloque}</title><style>${css}</style></head><body>
       <div class="hdr"><div>${logoHtml}</div><div style="text-align:right"><div style="font-size:16px;font-weight:800;color:#111">Plan por fases</div><div style="font-size:10px;color:#666;margin-top:3px">Generado ${new Date().toLocaleDateString('es-UY')}</div></div></div>
       <div class="cover-title">${nombreBloque}</div>
-      <div class="cover-sub">${ord.length} fases · ${activeClient?`Nivel: ${NIVEL[activeClient.nivel].label}`:''}</div>
+      <div class="cover-sub">${ord.length} fases · ${activeClient?`Nivel: ${NIVEL[activeClient.nivel]?.label||'sin asignar'}`:''}</div>
       <table class="idx"><thead><tr><th>#</th><th>Fase</th><th style="text-align:center;">Fechas</th><th style="text-align:center;">Periodización</th><th style="text-align:center;">Sesiones</th></tr></thead><tbody>${idxRows}</tbody></table>
       <div class="leyenda">Cada fase arranca en página nueva. S1–S8 = semanas de esa fase; el cliente anota el peso real usado. Las fases se ordenan por fecha de inicio.</div>
       ${fasesSecc}
@@ -4653,7 +4691,7 @@ export default function App(){
   const exportCSV=()=>{
     const headers=['Día','Posición','Bloque','Ejercicio','Override','Series','Reps','RPE','Tempo','Descanso','% 1RM','Peso sug. (kg)',...Array.from({length:8},(_,i)=>`Sem ${i+1}`),'Cliente','Nivel','Plan','Fecha inicio'];
     const rows=[];
-    const nivelLabel=activeClient?NIVEL[activeClient.nivel].label:'';
+    const nivelLabel=activeClient?(NIVEL[activeClient.nivel]?.label||'sin asignar'):'';
     const planNom=session.planNombre||'';
     (session.dias||[]).forEach((d,di)=>{
       if(!d.obj)return;
@@ -4730,8 +4768,8 @@ export default function App(){
       )}
       <div style={{display:'grid',gap:8}}>
         {clientesFiltrados.map(c=>{
-          const sf=SF[c.semaforo];
-          const nv=NIVEL[c.nivel];
+          const sf=SF[c.semaforo]||SF.pendiente;
+          const nv=NIVEL[c.nivel]||NIVEL.activa;
           const isLinked=session.clienteId===c.id;
           return(
             <div key={c.id} style={{...s.card,borderLeft:`4px solid ${c.screeningCompleto?sf.color:'#D1D5DB'}`,marginBottom:0,padding:'12px 14px'}}>
@@ -4956,7 +4994,7 @@ export default function App(){
                   if(!todosCumplidos||!sig)return;
                   saveClient({...c,nivel:sig,criterios_avance_estado:{}})?.catch?.(e=>alert("No se pudo guardar: "+e.message));
                   setAvanceAbierto(null);
-                  alert(`✅ ${c.nombre} avanzó a fase ${NIVEL[sig].label}. El checklist se reinició para la nueva fase.`);
+                  alert(`✅ ${c.nombre} avanzó a fase ${NIVEL[sig]?.label||sig}. El checklist se reinició para la nueva fase.`);
                 };
                 return(
                   <div style={{marginTop:8,paddingTop:10,borderTop:`1px dashed ${G2}`}}>
@@ -4989,7 +5027,7 @@ export default function App(){
                               </div>
                             )}
                             <button onClick={confirmarAvance} disabled={!todosCumplidos} style={{...s.btnGreen,width:'100%',marginTop:8,padding:'8px',opacity:todosCumplidos?1:.4,cursor:todosCumplidos?'pointer':'not-allowed'}}>
-                              {todosCumplidos?`✓ Confirmar avance a ${NIVEL[sig].label}`:`Faltan ${criticos.length-cumplidos} requisito/s para avanzar`}
+                              {todosCumplidos?`✓ Confirmar avance a ${NIVEL[sig]?.label||sig}`:`Faltan ${criticos.length-cumplidos} requisito/s para avanzar`}
                             </button>
                           </>
                     }
@@ -5127,7 +5165,7 @@ export default function App(){
             <div style={{fontSize:12,fontWeight:700,marginBottom:8}}>Vincular cliente a la sesión</div>
             <select value={session.clienteId||''} onChange={e=>{const id=e.target.value;if(!id){vincularCliente(null);return;}const c=clients.find(x=>x.id===id);if(c)vincularCliente(c);}} style={{...s.sel,width:'100%',marginBottom:activeClient?8:0}}>
               <option value=''>Sin cliente vinculado</option>
-              {clients.filter(c=>c.screeningCompleto&&c.activo!==false).map(c=><option key={c.id} value={c.id}>{SF[c.semaforo].emoji} {c.nombre} {c.apellido} · {NIVEL[c.nivel].label}</option>)}
+              {clients.filter(c=>c.screeningCompleto&&c.activo!==false).map(c=><option key={c.id} value={c.id}>{(SF[c.semaforo]||SF.pendiente).emoji} {c.nombre} {c.apellido} · {NIVEL[c.nivel]?.label||'sin fase'}</option>)}
             </select>
             {activeClient&&SemaforoBanner({cliente:activeClient,vincularCliente,s})}
           </div>
@@ -5370,7 +5408,7 @@ export default function App(){
         </div>
         <div style={{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:10}}>
           {Object.entries(OBJS).map(([k,o])=>{
-            const nv=NIVEL[o.nivelKey];
+            const nv=NIVEL[o.nivelKey]||NIVEL.activa;
             return(
               <div key={k} onClick={()=>suggestBlocks(k)} style={{cursor:'pointer',background:BK,borderRadius:10,padding:'18px 16px',border:`1px solid #333`,borderTop:`4px solid ${nv.color}`,position:'relative',overflow:'hidden'}}>
                 <div style={{position:'absolute',top:0,right:0,width:70,height:70,background:nv.color,opacity:.08,borderRadius:'0 0 0 70px'}}/>
@@ -5411,7 +5449,7 @@ export default function App(){
               {clients.filter(c=>c.screeningCompleto&&c.activo!==false).length>0
                 ?<select value={session.clienteId||''} onChange={e=>{const id=e.target.value;if(!id){vincularCliente(null);return;}const c=clients.find(x=>x.id===id);if(c)vincularCliente(c);}} style={{...s.sel,width:'100%'}}>
                     <option value=''>Sin cliente</option>
-                    {clients.filter(c=>c.screeningCompleto&&c.activo!==false).map(c=><option key={c.id} value={c.id}>{SF[c.semaforo].emoji} {c.nombre} {c.apellido}</option>)}
+                    {clients.filter(c=>c.screeningCompleto&&c.activo!==false).map(c=><option key={c.id} value={c.id}>{(SF[c.semaforo]||SF.pendiente).emoji} {c.nombre} {c.apellido}</option>)}
                   </select>
                 :<input value={session.cliente} onChange={e=>setSession(p=>({...p,cliente:e.target.value}))} placeholder="Nombre del cliente" style={s.inp}/>
               }
@@ -5438,7 +5476,7 @@ export default function App(){
             <div style={{display:'flex',gap:6,alignItems:'center'}}>
               <span style={s.tag(NIVEL[OBJS[dia.obj].nivelKey].color)}>{OBJS[dia.obj].label}</span>
               <span style={{...s.tag(statusColor)}}>{dia.blocks.length}/5-7 bloques</span>
-              {activeClient&&<span style={{fontSize:12}}>{SF[activeClient.semaforo].emoji}</span>}
+              {activeClient&&<span style={{fontSize:12}}>{(SF[activeClient.semaforo]||SF.pendiente).emoji}</span>}
             </div>
             <div style={{display:'flex',gap:6}}>
               <button onClick={guardarPlanActual} style={{...s.btnBK,fontSize:11,padding:'5px 10px',background:'#16A34A'}}>💾 Guardar plan</button>
@@ -5937,7 +5975,7 @@ export default function App(){
           <div style={{fontSize:14,fontWeight:800,color:WH,marginBottom:6}}>{hasSession?`Plan listo: ${planNom}`:'Sin sesiones armadas'}</div>
           {hasSession&&(
             <div style={{display:'flex',gap:16,flexWrap:'wrap'}}>
-              {[['Nivel método',activeClient?NIVEL[activeClient.nivel].label:'—'],['Sesiones/semana',diasArmados.length],['Cliente',session.cliente||'Sin nombre'],['Ejercicios totales',totalEx],['Registro',`8 semanas`]].map(([k,v])=>(
+              {[['Nivel método',activeClient?(NIVEL[activeClient.nivel]?.label||'sin asignar'):'—'],['Sesiones/semana',diasArmados.length],['Cliente',session.cliente||'Sin nombre'],['Ejercicios totales',totalEx],['Registro',`8 semanas`]].map(([k,v])=>(
                 <div key={k}><div style={{fontSize:9,color:G3,textTransform:'uppercase'}}>{k}</div><div style={{fontSize:13,color:WH,fontWeight:700}}>{v}</div></div>
               ))}
             </div>
