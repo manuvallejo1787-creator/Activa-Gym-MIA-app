@@ -554,24 +554,76 @@ export function construirHoy({ gym = [], fisio = [], descartes = [], reportes = 
   //
   // La ventana son los primeros días: alguien que se evaluó y todavía no
   // tiene con qué entrenar está pagando por un producto que no recibe.
-  gym.filter(c => c.activo !== false && c.planes_activos === 0 && c.screening_fecha)
-    .forEach(c => {
-      const d = dias(c.screening_fecha);
-      if (d == null || d < 2) return;   // margen razonable para armarlo
+  // ── POR QUÉ ESTO VA AGRUPADO DESDE EL 28/12 ───────────────────────────
+  // Vuelto a medir hoy: siguen siendo 27, los mismos 75 días después, y NINGUNO
+  // tuvo nunca un plan —no es que se les venció uno viejo—. Como cada uno
+  // entraba con su propio renglón crítico, y los críticos se muestran todos, se
+  // llevaban los 24 primeros lugares de la bandeja: el aviso de techo de plan
+  // caía en el puesto 25 y todo lo demás quedaba detrás de "ver todo".
+  //
+  // Manu, 28/12, pidió las dos cosas: la lista aparte para vaciar la cola, y que
+  // acá no tape. Así que van con nombre y botón los más viejos —que son los que
+  // más plata tienen en riesgo— y el resto en un renglón con el total. El
+  // renglón sigue siendo crítico: se agrupa para que se pueda LEER la bandeja,
+  // no para bajarle la gravedad, y el contador dice el tamaño real de la cola.
+  const TOPE_SIN_PLAN = 5;
+  {
+    const sinPlan = gym
+      .filter(c => c.activo !== false && c.planes_activos === 0 && c.screening_fecha)
+      .map(c => ({ c, d: dias(c.screening_fecha) }))
+      .filter(x => x.d != null);
+
+    // FECHA DE EVALUACIÓN EN EL FUTURO: UN SOCIO INVISIBLE, NO UN SOCIO AL DÍA.
+    // Encontrado el 28/12 con Elmer Lemos: se dio de alta el 24/11/2026 y la
+    // evaluación quedó tipeada 2027-11-24. Con la fecha adelantada un año los
+    // días dan negativo, el filtro `d < 2` lo descartaba junto con los que
+    // recién se evaluaron, y el socio desaparecía de la bandeja entera. Un
+    // error de tipeo no puede ser una forma de salir de la cola.
+    const futuras = sinPlan.filter(x => x.d < 0);
+    futuras.forEach(({ c, d }) => add({
+      key: `eval_futura:${c.id}`, sev: 'atencion', icono: '📆',
+      titulo: `La evaluación de ${nom(c)} está fechada en el futuro`,
+      detalle: `Dice ${c.screening_fecha}, dentro de ${plural(-d, 'día', 'días')} · no tiene plan`,
+      rank: 900,
+      accion: { label: 'Corregir la fecha', tab: 'clientes', clienteId: c.id },
+      porQue: 'Con la fecha adelantada, el socio queda fuera de todos los vencimientos: no aparece como pendiente de plan, ni de retest, ni de reevaluación. Corregir la fecha lo devuelve a la cola.',
+    }));
+
+    const cola = sinPlan.filter(x => x.d >= 2).sort((a, b) => b.d - a.d);  // margen para armarlo
+    const detalleDe = (c) => `Evaluación del ${c.screening_fecha}` +
+      (c.test_ultimo ? ` · test de fuerza del ${c.test_ultimo}` : ' · sin test de fuerza');
+
+    cola.slice(0, TOPE_SIN_PLAN).forEach(({ c, d }) => add({
+      key: `sin_plan:${c.id}`,
+      sev: d > 7 ? 'critico' : 'atencion',
+      icono: '📋',
+      titulo: `${nom(c)} se evaluó hace ${plural(d, 'día', 'días')} y no tiene plan`,
+      detalle: detalleDe(c),
+      rank: 1000 + d,   // por encima de casi todo: es plata que se va
+      accion: { label: 'Armar el plan', tab: 'session', clienteId: c.id },
+      porQue: d > 30
+        ? 'Más de un mes esperando. De los clientes que quedaron sin plan, el 40% se dio de baja.'
+        : 'Está pagando y todavía no tiene con qué entrenar. Es la ventana en la que se decide si se queda.',
+    }));
+
+    const resto = cola.slice(TOPE_SIN_PLAN);
+    if (resto.length) {
+      const conTest = resto.filter(x => x.c.test_ultimo).length;
       add({
-        key: `sin_plan:${c.id}`,
-        sev: d > 7 ? 'critico' : 'atencion',
-        icono: '📋',
-        titulo: `${nom(c)} se evaluó hace ${plural(d, 'día', 'días')} y no tiene plan`,
-        detalle: `Evaluación del ${c.screening_fecha}` +
-          (c.test_ultimo ? ` · test de fuerza del ${c.test_ultimo}` : ' · sin test de fuerza'),
-        rank: 1000 + d,   // por encima de casi todo: es plata que se va
-        accion: { label: 'Armar el plan', tab: 'session', clienteId: c.id },
-        porQue: d > 30
-          ? 'Más de un mes esperando. De los clientes que quedaron sin plan, el 40% se dio de baja.'
-          : 'Está pagando y todavía no tiene con qué entrenar. Es la ventana en la que se decide si se queda.',
+        key: 'sin_plan_resto', sev: 'critico', icono: '📋', agrupado: true,
+        titulo: `Otros ${plural(resto.length, 'socio evaluado', 'socios evaluados')} sin plan`,
+        detalle: resto.slice(0, 5).map(x => `${nom(x.c)} (${x.d}d)`).join(' · ') +
+          (resto.length > 5 ? ` y ${resto.length - 5} más` : '') +
+          ` · ${conTest} con test de fuerza, ${resto.length - conTest} sin test`,
+        lista: resto.map(x => ({
+          id: x.c.id,
+          nombre: `${nom(x.c)} — ${plural(x.d, 'día', 'días')}${x.c.test_ultimo ? ' · con test' : ' · SIN test'}`,
+        })),
+        rank: 999,
+        porQue: 'Están en un solo renglón para poder leer el resto de la bandeja, no porque pesen menos. Los que no tienen test de fuerza arrancan sin ancla de carga: el plan sale igual, pero con la estimación conservadora por peso corporal.',
       });
-    });
+    }
+  }
 
   // ── VENCIMIENTOS DEL GYM ───────────────────────────────────────────────
   // Todo aparece con AVISO PREVIO (7 días por defecto) y vuelve a aparecer,

@@ -340,5 +340,74 @@ console.log('\nX. El techo de 8 semanas por plan');
   ok(resumenRiel(null) === '', 'un resumen sin bandeja devuelve vacío en lugar de explotar');
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// EVALUADO Y SIN PLAN: QUE SE LEA LA COLA SIN QUE TAPE LA BANDEJA
+//
+// Medido el 28/12: siguen siendo 27 socios, los mismos 75 días después del
+// 14/10, y NINGUNO tuvo nunca un plan. Como cada uno entraba con su renglón
+// crítico, y los críticos se muestran todos, ocupaban los 24 primeros lugares:
+// el aviso de techo de plan caía en el puesto 25.
+//
+// Lo que esta parte cuida:
+// 1. QUE LOS MÁS VIEJOS SIGAN CON NOMBRE Y BOTÓN. Son los que más plata tienen
+//    en riesgo: de los que quedaron sin plan, el 40% se dio de baja.
+// 2. QUE EL TOTAL NO SE ESCONDA. El renglón agrupado sigue siendo crítico y
+//    dice cuántos son, y cuántos tienen test de fuerza y cuántos no.
+// 3. QUE UNA FECHA EN EL FUTURO NO SAQUE A NADIE DE LA COLA. Elmer Lemos tenía
+//    la evaluación fechada en 2027 por un error de tipeo y había desaparecido
+//    de la bandeja entera.
+console.log('\nY. Evaluado y sin plan');
+{
+  const sinPlan = (id, nombre, fecha, extra = {}) =>
+    cli(id, nombre, { screening_fecha: fecha, planes_activos: 0, ...extra });
+  const todos = (H) => [...H.visibles, ...H.ocultos, ...H.proximos];
+
+  {
+    const H = B({ gym: [sinPlan('c1', 'Maicol', '2026-10-29')] });
+    ok(!todos(H).some(x => String(x.key).startsWith('sin_plan')),
+      'recién evaluado ayer no entra: hay margen razonable para armarlo');
+  }
+  {
+    const H = B({ gym: [sinPlan('c1', 'Maicol', '2026-09-01')] });
+    const it = todos(H).find(x => x.key === 'sin_plan:c1');
+    ok(!!it && it.sev === 'critico', 'a los 59 días es crítico y va con nombre');
+    ok(it?.accion?.tab === 'session', 'con el botón de armar el plan');
+  }
+  {
+    // Doce sin plan: cinco con nombre y el resto en un renglón que igual se ve.
+    const muchos = Array.from({ length: 12 }, (_, i) =>
+      sinPlan('c' + i, 'Socio' + i, '2026-08-0' + ((i % 8) + 1),
+        i < 4 ? { test_ultimo: '2026-09-15' } : {}));
+    const H = B({ gym: muchos });
+    const individuales = todos(H).filter(x => /^sin_plan:/.test(x.key));
+    const resto = todos(H).find(x => x.key === 'sin_plan_resto');
+    ok(individuales.length === 5, 'sólo los 5 más viejos van con nombre y botón');
+    ok(!!resto, 'y el resto entra en un solo renglón');
+    ok(resto?.sev === 'critico', 'que sigue siendo crítico: se agrupa para leer, no para bajarle la gravedad');
+    ok(H.visibles.some(x => x.key === 'sin_plan_resto'), 'y por eso se ve, no queda detrás de "ver todo"');
+    ok(resto && /7/.test(resto.titulo), 'dice cuántos son los otros');
+    ok(resto && /con test de fuerza/.test(resto.detalle), 'y cuántos tienen test y cuántos no');
+    ok(resto && resto.lista.length === 7, 'con la lista completa detrás');
+    ok(resto && resto.lista.every(x => /con test|SIN test/.test(x.nombre)),
+      'y cada uno dice si tiene test, que es lo que decide si el plan sale con ancla o con estimación');
+  }
+  {
+    // La bandeja tiene que poder leerse: con 12 sin plan, otros avisos entran.
+    const muchos = Array.from({ length: 12 }, (_, i) => sinPlan('c' + i, 'Socio' + i, '2026-08-01'));
+    const H = B({ gym: muchos });
+    const crit = H.visibles.filter(x => x.sev === 'critico');
+    ok(crit.length <= 6, `los críticos de esta regla no pasan de 6 renglones (son ${crit.length})`);
+  }
+  {
+    // Fecha en el futuro: el socio no puede desaparecer.
+    const H = B({ gym: [sinPlan('c1', 'Maicol', '2027-11-24')] });
+    const it = todos(H).find(x => x.key === 'eval_futura:c1');
+    ok(!!it, 'una evaluación fechada en el futuro aparece como error de fecha');
+    ok(/futuro/.test(it?.titulo || ''), 'y dice qué pasa, no lo esconde');
+    ok(!todos(H).some(x => x.key === 'sin_plan:c1'),
+      'y no se cuenta como pendiente de plan hasta que la fecha esté bien');
+  }
+}
+
 console.log(fallos === 0 ? '\n✅ hoy.js: todo pasa\n' : `\n❌ hoy.js: ${fallos} fallo(s)\n`);
 process.exit(fallos === 0 ? 0 : 1);
