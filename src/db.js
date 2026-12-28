@@ -1040,7 +1040,7 @@ const DEFAULT_CONFIG={gymName:'ACTIVA',gymSub:'FITNESS CLUB',logoImg:null,colorP
 // era siempre undefined y hoy.js caía a su valor por defecto. El comentario
 // "se pueden cambiar en centro_config sin tocar código" era falso desde que se
 // escribió. Se arregla acá, con los dos umbrales nuevos de renovación de plan.
-const PLAZOS_CONFIG=['venc_screening_dias','venc_test_dias','aviso_previo_dias','renov_plan_semanas','renov_plan_vencido_semanas'];
+const PLAZOS_CONFIG=['venc_screening_dias','venc_test_dias','aviso_previo_dias','renov_plan_semanas'];
 function mapConfigFromDB(r){
   const plazos={};
   for(const k of PLAZOS_CONFIG) if(r[k]!=null) plazos[k]=r[k];

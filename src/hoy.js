@@ -480,88 +480,6 @@ export function construirHoy({ gym = [], fisio = [], descartes = [], reportes = 
     porQue: 'Sin plan nuevo, repite el ciclo anterior y deja de progresar.',
   }));
 
-  // ── EL PLAN YA TIENE DEMASIADAS SEMANAS ENCIMA ─────────────────────────
-  //
-  // Manu, 28/12: "Cada vez que un cliente llegue a 8 o 10 semanas de realizado
-  // el plan. Debe aparecer en la pestaña hoy que hay que renovarle el plan".
-  //
-  // POR QUÉ NO ALCANZABA CON EL AVISO DE "PLAN VENCIDO" DE ARRIBA. Ese mira
-  // `fecha_fin_estimada`, y medido el 28/12 sobre los 82 planes activos reales:
-  // 25 —todos los DUP— NO TIENEN fecha de fin. A esos el aviso nunca les
-  // llegaba. Este mira otra cosa: hace cuánto se ESCRIBIÓ el plan, que es el
-  // dato con el que Manu decide rehacerlo, y existe siempre.
-  //
-  // OJO CON EL NÚMERO, Y ESTO HAY QUE MIRARLO. De los planes activos, 47
-  // lineales y 13 de pérdida de grasa están escritos a 16 semanas, 8 de HST a
-  // 8 y 4 de fitness general a 6. O sea que el umbral de 8 semanas contradice
-  // la duración nominal de 60 de los 82 planes. Puede ser correcto igual —la
-  // duración de la plantilla no es la cadencia real de entrega— pero por eso
-  // los dos umbrales viven en centro_config y se cambian sin tocar código.
-  // CUÁNTOS SE MUESTRAN CON NOMBRE Y BOTÓN. Medido el 28/12: hoy entrarían 23
-  // vencidos y 14 en ventana. Treinta y siete renglones no son una bandeja,
-  // son una lista de espera: se llevarían los 9 lugares visibles y taparían
-  // todo lo demás, que es exactamente cómo una bandeja deja de abrirse. Así que
-  // van con nombre y botón los más viejos, y el resto en un renglón con el
-  // total — para que el tamaño real de la cola se vea, sin que la ocupe entera.
-  const TOPE_RENOV_INDIVIDUAL = 5;
-  const SEM_RENOV = config.renov_plan_semanas ?? 8;
-  const SEM_RENOV_VENCIDO = config.renov_plan_vencido_semanas ?? 10;
-  const semanasDePlan = (c) => { const d = dias(c.plan_ultimo_inicio); return d == null ? null : Math.floor(d / 7); };
-
-  {
-    const enVentana = gym
-      .filter(c => c.activo !== false && c.plan_ultimo_inicio)
-      .map(c => ({ c, sem: semanasDePlan(c) }))
-      .filter(x => x.sem != null && x.sem >= SEM_RENOV)
-      .sort((a, b) => b.sem - a.sem);
-
-    const vencidos = enVentana.filter(x => x.sem >= SEM_RENOV_VENCIDO);
-    const porRenovar = enVentana.filter(x => x.sem < SEM_RENOV_VENCIDO);
-
-    // Los más viejos, con nombre y con el botón de armar el siguiente.
-    vencidos.slice(0, TOPE_RENOV_INDIVIDUAL).forEach(({ c, sem }) => add({
-      key: `plan_renovar:${c.id}`, sev: 'atencion', icono: '🔁',
-      titulo: `${nom(c)} lleva ${plural(sem, 'semana', 'semanas')} con el mismo plan`,
-      detalle: `Escrito el ${c.plan_ultimo_inicio}${c.plan_ultimo_nombre ? ` · ${c.plan_ultimo_nombre}` : ''}` +
-               (c.plan_ultimo_fin ? '' : ' · sin fecha de fin cargada') +
-               (c.test_ultimo ? ` · último test ${c.test_ultimo}` : ' · sin test de fuerza'),
-      rank: 100 + sem,   // por encima de los demás avisos de atención
-      accion: { label: 'Armar el siguiente', tab: 'constructor', clienteId: c.id },
-      porQue: `Pasó ${plural(sem, 'semana', 'semanas')} con el mismo estímulo. Sin plan nuevo repite el ciclo anterior y deja de progresar.`,
-    }));
-
-    // El resto de los vencidos: un renglón con el total y la lista detrás.
-    const resto = vencidos.slice(TOPE_RENOV_INDIVIDUAL);
-    if (resto.length) add({
-      key: 'plan_renovar_resto', sev: 'atencion', icono: '🔁', agrupado: true,
-      titulo: `Otros ${plural(resto.length, 'socio', 'socios')} con el plan para rehacer`,
-      detalle: resto.slice(0, 5).map(x => `${nom(x.c)} (${x.sem} sem)`).join(' · ') +
-               (resto.length > 5 ? ` y ${resto.length - 5} más` : ''),
-      lista: resto.map(x => ({ id: x.c.id, nombre: `${nom(x.c)} — ${plural(x.sem, 'semana', 'semanas')}` })),
-      rank: 99,
-      porQue: `Todos pasaron las ${SEM_RENOV_VENCIDO} semanas. Están acá en un solo renglón para que la cola se vea entera sin tapar el resto de la bandeja.`,
-    });
-
-    // Los que entran en ventana pero todavía no vencieron: un solo renglón.
-    if (porRenovar.length) add({
-      key: 'plan_renovar_ventana', sev: 'atencion', icono: '📝',
-      agrupado: porRenovar.length > 1,
-      titulo: porRenovar.length === 1
-        ? `Toca renovarle el plan a ${nom(porRenovar[0].c)}`
-        : `${plural(porRenovar.length, 'socio llega', 'socios llegan')} a las ${SEM_RENOV} semanas de plan`,
-      detalle: porRenovar.slice(0, 5).map(x => `${nom(x.c)} (${x.sem} sem)`).join(' · ') +
-               (porRenovar.length > 5 ? ` y ${porRenovar.length - 5} más` : ''),
-      lista: porRenovar.length > 1
-        ? porRenovar.map(x => ({ id: x.c.id, nombre: `${nom(x.c)} — ${plural(x.sem, 'semana', 'semanas')}` }))
-        : null,
-      rank: 98,
-      accion: porRenovar.length === 1
-        ? { label: 'Armar el siguiente', tab: 'constructor', clienteId: porRenovar[0].c.id }
-        : { label: 'Ver clientes', tab: 'clientes' },
-      porQue: `A las ${SEM_RENOV} semanas conviene cerrar el ciclo con test y escribir el siguiente, para que el plan nuevo salga de datos nuevos y no de los de hace dos meses.`,
-    });
-  }
-
   // Plan por vencer: hay tiempo de cerrar el ciclo con una mini evaluación.
   gym.filter(c => { const d = dias(c.plan_vence); return d != null && d <= 0 && d >= -14; }).forEach(c => add({
     key: `plan_porvencer:${c.id}`, sev: 'atencion', icono: '⏳',
@@ -803,6 +721,108 @@ export function construirHoy({ gym = [], fisio = [], descartes = [], reportes = 
         : 'Termina la última fase: corresponde cerrar el ciclo con test y elegir la periodización siguiente.',
     });
   });
+
+  // ── 4) EL TECHO DE 8 SEMANAS POR PLAN ───────────────────────────────────
+  //
+  // Manu, 28/12: "Idealmente no quiero que un mismo plan se vaya más de 8
+  // semanas. Si una periodización pide cambio antes es aceptable pero no
+  // después. Las fases de una periodización no necesariamente coinciden con las
+  // 8 semanas estipuladas, pero una misma rutina debería cambiarse con cada
+  // fase de periodización, por eso está impuesto la entrega de 8 semanas".
+  //
+  // O sea: la regla primaria es el CAMBIO DE FASE —el bloque 3) de acá arriba,
+  // que ya existía y ya dice "armar la rutina nueva"— y 8 semanas es el TECHO
+  // que no se puede pasar, nunca un objetivo.
+  //
+  // POR QUÉ EL TECHO HACE FALTA IGUAL, mirando las periodizaciones reales:
+  //   lineal (47 planes)            fases 1–4 / 5–9 / 10–13 / 14–16 → máx 5 sem
+  //   pérdida de grasa (13)         fases 1–4 / 5–10 / 11–14 / 15–16 → máx 6 sem
+  //   HST (8)                       2 / 2 / 2 / 2 → máx 2 sem
+  //   DUP (25), conjugado, fitness  ROTACIÓN SEMANAL, SIN FASES → nada que avisar
+  // En las que tienen fases el cambio siempre cae antes de las 8 semanas, así
+  // que el techo es un respaldo. Donde el techo ES la única regla es en las
+  // rotativas: 25 de los 82 planes activos, que además no tienen fecha de fin
+  // cargada, o sea que ningún aviso los miraba.
+  //
+  // EL AVISO LLEGA ANTES DEL TECHO, NO AL TOCARLO. A las 8 semanas el plan ya
+  // se pasó: escribirlo lleva tiempo, así que el aviso entra `PZ.aviso` días
+  // antes (hoy, 7 días → semana 7) y se vuelve atrasado al cruzar las 8.
+  //
+  // NO DUPLICA AL AVISO DE FASE. Si el socio ya tiene en la bandeja un cambio
+  // de fase, un ciclo terminado o un ciclo rotativo vencido, eso ya le está
+  // pidiendo la rutina nueva: sumar un segundo renglón que dice lo mismo es la
+  // forma más rápida de que la bandeja se vuelva ruido.
+  const SEM_TECHO = config.renov_plan_semanas ?? 8;
+  const yaPideRutina = (id) => items.some(i =>
+    i.key === `fin_fase:${id}` || i.key === `ciclo_vencido:${id}` ||
+    i.key === `ciclo_rotativo:${id}` || i.key === `plan_vencido:${id}`);
+
+  {
+    // CUÁNTOS VAN CON NOMBRE Y BOTÓN. Medido el 28/12: 37 socios ya pasaron el
+    // techo (promedio 8,4 semanas, el peor con 22). Treinta y siete renglones
+    // no son una bandeja, son una lista de espera: se llevarían los 9 lugares
+    // visibles y taparían todo lo demás, que es exactamente cómo una bandeja
+    // deja de abrirse. Van los más atrasados con nombre y botón, y el resto en
+    // un renglón con el total, para que el tamaño real de la cola se vea.
+    const TOPE_INDIVIDUAL = 5;
+    const diasDePlan = (c) => dias(c.plan_ultimo_inicio);
+    const techoDias = SEM_TECHO * 7;
+
+    const candidatos = gym
+      .filter(c => c.activo !== false && c.plan_ultimo_inicio && !yaPideRutina(c.id))
+      .map(c => ({ c, d: diasDePlan(c) }))
+      .filter(x => x.d != null && x.d >= techoDias - PZ.aviso)
+      .map(x => ({ ...x, sem: Math.floor(x.d / 7), restan: techoDias - x.d }))
+      .sort((a, b) => b.d - a.d);
+
+    const pasados = candidatos.filter(x => x.restan <= 0);
+    const porLlegar = candidatos.filter(x => x.restan > 0);
+
+    const detalleDe = (c) => `Escrito el ${c.plan_ultimo_inicio}${c.plan_ultimo_nombre ? ` · ${c.plan_ultimo_nombre}` : ''}` +
+      (c.plan_ultimo_fin ? '' : ' · sin fecha de fin cargada') +
+      (c.test_ultimo ? ` · último test ${c.test_ultimo}` : ' · sin test de fuerza');
+
+    // Los más atrasados, con nombre y con el botón de armar el siguiente.
+    pasados.slice(0, TOPE_INDIVIDUAL).forEach(({ c, sem }) => add({
+      key: `plan_renovar:${c.id}`, sev: 'atencion', icono: '🔁',
+      titulo: `${nom(c)} lleva ${plural(sem, 'semana', 'semanas')} con la misma rutina`,
+      detalle: detalleDe(c),
+      rank: 600 + sem,   // el techo pasado pesa más que un cambio de fase próximo
+      accion: { label: 'Armar el siguiente', tab: 'constructor', clienteId: c.id },
+      porQue: `El techo es ${SEM_TECHO} semanas por plan y ya lo pasó. Una rutina que no cambia con la fase repite el mismo estímulo con otro nombre.`,
+    }));
+
+    // El resto: un renglón con el total y la lista completa detrás.
+    const resto = pasados.slice(TOPE_INDIVIDUAL);
+    if (resto.length) add({
+      key: 'plan_renovar_resto', sev: 'atencion', icono: '🔁', agrupado: true,
+      titulo: `Otros ${plural(resto.length, 'socio pasó', 'socios pasaron')} las ${SEM_TECHO} semanas de plan`,
+      detalle: resto.slice(0, 5).map(x => `${nom(x.c)} (${x.sem} sem)`).join(' · ') +
+               (resto.length > 5 ? ` y ${resto.length - 5} más` : ''),
+      lista: resto.map(x => ({ id: x.c.id, nombre: `${nom(x.c)} — ${plural(x.sem, 'semana', 'semanas')}` })),
+      rank: 599,
+      porQue: `Están en un solo renglón para que la cola se vea entera sin tapar el resto de la bandeja. Ordenados del más atrasado al menos.`,
+    });
+
+    // Los que llegan al techo esta semana: todavía hay tiempo de escribirlo.
+    if (porLlegar.length) {
+      const uno = porLlegar.length === 1;
+      add({
+        key: 'plan_renovar_ventana', sev: 'manten', icono: '📝', agrupado: !uno,
+        titulo: uno
+          ? `El plan de ${nom(porLlegar[0].c)} llega a las ${SEM_TECHO} semanas en ${plural(porLlegar[0].restan, 'día', 'días')}`
+          : `${plural(porLlegar.length, 'socio llega', 'socios llegan')} al techo de ${SEM_TECHO} semanas esta semana`,
+        detalle: uno ? detalleDe(porLlegar[0].c)
+          : porLlegar.slice(0, 5).map(x => `${nom(x.c)} (en ${x.restan}d)`).join(' · ') +
+            (porLlegar.length > 5 ? ` y ${porLlegar.length - 5} más` : ''),
+        lista: uno ? null : porLlegar.map(x => ({ id: x.c.id, nombre: `${nom(x.c)} — en ${plural(x.restan, 'día', 'días')}` })),
+        rank: 580,
+        accion: uno ? { label: 'Armar el siguiente', tab: 'constructor', clienteId: porLlegar[0].c.id }
+          : { label: 'Ver clientes', tab: 'clientes' },
+        porQue: `Avisa antes de tocar el techo porque escribir el plan lleva tiempo: si el aviso llegara a las ${SEM_TECHO} semanas, ya estaría tarde.`,
+      });
+    }
+  }
 
   // ── MANTENIMIENTO (agrupado) ───────────────────────────────────────────
   const grupos = [];

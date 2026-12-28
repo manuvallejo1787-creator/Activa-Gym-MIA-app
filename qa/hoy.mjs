@@ -236,76 +236,100 @@ console.log('\n7. La bandeja sin riel sigue funcionando igual');
   ok(H.riel.pendientes === 0 && H.riel.cronicos.length === 0, 'y el resumen del riel queda vacío sin romperse');
 }
 // ─────────────────────────────────────────────────────────────────────────
-// EL AVISO DE RENOVACIÓN DE PLAN
+// EL TECHO DE 8 SEMANAS POR PLAN
 //
-// Manu, 28/12: "Cada vez que un cliente llegue a 8 o 10 semanas de realizado el
-// plan. Debe aparecer en la pestaña hoy que hay que renovarle el plan".
+// Manu, 28/12: "Idealmente no quiero que un mismo plan se vaya más de 8
+// semanas. Si una periodización pide cambio antes es aceptable pero no después.
+// Las fases de una periodización no necesariamente coinciden con las 8 semanas
+// estipuladas, pero una misma rutina debería cambiarse con cada fase de
+// periodización, por eso está impuesto la entrega de 8 semanas".
+//
+// O sea que son DOS reglas y no una: el cambio de fase manda, y 8 semanas es el
+// techo que nunca se pasa. Su cadencia real venía en 12 semanas.
 //
 // Lo que esta parte cuida, en orden de lo que cuesta si falla:
 //
-// 1. QUE AVISE AUNQUE EL PLAN NO TENGA FECHA DE FIN. Es el caso de los 25
-//    planes DUP de la base: el aviso de "plan vencido" nunca les llegaba.
-// 2. QUE NO SE CONVIERTA EN UNA PARED. Medido el 28/12: hoy entrarían 37. Si
-//    entran como 37 renglones se llevan los 9 lugares visibles y la bandeja
-//    deja de servir — que es el modo conocido en que una bandeja se abandona.
-// 3. QUE EL TOTAL SE VEA IGUAL. Esconder la cola es peor que mostrarla: el
-//    renglón agrupado tiene que decir cuántos son.
-// 4. QUE LOS UMBRALES SEAN CONFIGURABLES. 8 semanas contradice la duración
-//    nominal de 60 de los 82 planes activos, así que el número va a cambiar.
-console.log('\nX. El aviso de renovación de plan');
+// 1. QUE EL AVISO LLEGUE ANTES DEL TECHO. Escribir el plan lleva tiempo: un
+//    aviso que entra a las 8 semanas llega tarde por definición.
+// 2. QUE AVISE AUNQUE EL PLAN NO TENGA FECHA DE FIN NI FASES. Es el caso de los
+//    25 planes DUP de la base —rotación semanal, sin fase que avisar y sin
+//    fecha de fin cargada—: ahí el techo es la única regla que queda.
+// 3. QUE NO DUPLIQUE AL AVISO DE CAMBIO DE FASE. Si la fase ya está pidiendo la
+//    rutina nueva, un segundo renglón diciendo lo mismo es ruido, y el ruido es
+//    cómo una bandeja deja de abrirse.
+// 4. QUE NO SE CONVIERTA EN UNA PARED. Medido el 28/12: 37 socios ya pasaron el
+//    techo. Si entran como 37 renglones se llevan los 9 lugares visibles.
+// 5. QUE EL TOTAL SE VEA IGUAL. Esconder la cola es peor que mostrarla.
+console.log('\nX. El techo de 8 semanas por plan');
 {
   const conPlan = (id, nombre, inicio, extra = {}) =>
     cli(id, nombre, { plan_ultimo_inicio: inicio, plan_ultimo_nombre: 'Plan ' + nombre, planes_activos: 1, ...extra });
+  const todos = (H) => [...H.visibles, ...H.ocultos, ...H.proximos];
+  const renov = (H) => todos(H).filter(x => String(x.key).startsWith('plan_renovar'));
+  // 2026-10-30: 8 semanas atrás = 2026-09-04; el aviso previo abre 7 días antes,
+  // o sea desde los 49 días = 2026-09-11.
 
-  // 2026-10-30 menos 8 semanas = 2026-09-04; menos 10 = 2026-08-21.
   {
     const H = B({ gym: [conPlan('c1', 'Maicol', '2026-10-20')] });
-    ok(!H.visibles.some(x => String(x.key).startsWith('plan_renovar')),
-      'un plan de 1 semana no pide renovación');
+    ok(renov(H).length === 0, 'un plan de una semana no pide nada');
   }
   {
-    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-01')] });
-    const it = [...H.visibles, ...H.ocultos].find(x => String(x.key).startsWith('plan_renovar'));
-    ok(!!it, 'a las 8 semanas sí aparece');
-    ok(/Maicol/.test(it?.titulo || ''), 'con nombre, porque es uno solo');
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-10')] });
+    const it = renov(H)[0];
+    ok(!!it, 'a los 50 días ya avisa, seis antes de tocar el techo');
+    ok(/llega a las 8 semanas/.test(it?.titulo || ''), 'y dice cuándo llega al techo, no que ya se pasó');
+    ok(it?.sev === 'manten', 'con prioridad baja: todavía hay tiempo de escribirlo');
     ok(it?.accion?.tab === 'constructor', 'y el botón lleva directo a armar el siguiente');
   }
   {
-    // Sin fecha de fin: el aviso viejo de "plan vencido" no puede verlo.
-    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-08-01', { plan_vence: null })] });
-    const it = [...H.visibles, ...H.ocultos].find(x => x.key === 'plan_renovar:c1');
-    ok(!!it, 'un plan sin fecha de fin igual avisa: es el caso de los 25 planes DUP');
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-01')] });
+    const it = renov(H)[0];
+    ok(it?.key === 'plan_renovar:c1', 'pasadas las 8 semanas el aviso pasa a ser individual');
+    ok(it?.sev === 'atencion', 'y sube de prioridad: el techo ya se pasó');
+    ok(/8 semanas y ya lo pasó|techo es 8 semanas/.test(it?.porQue || ''), 'y el porqué nombra el techo');
+  }
+  {
+    // El caso que ningún aviso miraba: rotativa, sin fases y sin fecha de fin.
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-08-01', { plan_vence: null, periodizacion: 'dup' })] });
+    const it = todos(H).find(x => x.key === 'plan_renovar:c1');
+    ok(!!it, 'un plan DUP sin fase ni fecha de fin igual avisa: es el caso de los 25 DUP de la base');
     ok(/sin fecha de fin/.test(it?.detalle || ''), 'y el detalle dice que no tiene fecha de fin cargada');
-    ok(!H.visibles.some(x => x.key === 'plan_vencido:c1'),
+    ok(!todos(H).some(x => x.key === 'plan_vencido:c1'),
       'y el aviso viejo de plan vencido, en efecto, no dispara para ese caso');
   }
   {
-    // Doce socios con el plan vencido: no pueden entrar como doce renglones.
+    // La regla primaria es la fase. Si ya está avisando, el techo se calla.
+    // Lineal con el ciclo arrancado hace 9 semanas: la fase 5–9 cierra ahora.
+    // Lineal arrancado el 1/9: al 30/10 va por la semana 9, y la fase 5–9 cierra
+    // en 4 días. El plan tiene los mismos 59 días, o sea que el techo también
+    // dispararía. Los dos a la vez es exactamente el caso a desduplicar.
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-01',
+      { periodizacion: 'lineal', ciclo_inicio: '2026-09-01' })] });
+    ok(todos(H).some(x => x.key === 'fin_fase:c1'), 'el aviso de cambio de fase dispara');
+    ok(!todos(H).some(x => x.key === 'plan_renovar:c1'),
+      'y el del techo se calla: los dos piden lo mismo y un renglón alcanza');
+  }
+  {
+    // Doce socios pasados del techo: no pueden entrar como doce renglones.
     const muchos = Array.from({ length: 12 }, (_, i) => conPlan('c' + i, 'Socio' + i, '2026-07-15'));
     const H = B({ gym: muchos });
-    const individuales = [...H.visibles, ...H.ocultos].filter(x => /^plan_renovar:/.test(x.key));
-    const resto = [...H.visibles, ...H.ocultos].find(x => x.key === 'plan_renovar_resto');
-    ok(individuales.length === 5, 'sólo los 5 más viejos van con nombre y botón');
+    const individuales = todos(H).filter(x => /^plan_renovar:/.test(x.key));
+    const resto = todos(H).find(x => x.key === 'plan_renovar_resto');
+    ok(individuales.length === 5, 'sólo los 5 más atrasados van con nombre y botón');
     ok(!!resto, 'y el resto entra en un solo renglón');
     ok(resto && /7/.test(resto.titulo), 'que dice cuántos son los otros, sin esconder la cola');
     ok(resto && resto.lista.length === 7, 'y trae la lista completa detrás de "ver quiénes"');
   }
   {
-    // Los umbrales se cambian sin tocar código.
-    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-20')],
-      config: { renov_plan_semanas: 5, renov_plan_vencido_semanas: 7 } });
-    ok([...H.visibles, ...H.ocultos].some(x => String(x.key).startsWith('plan_renovar')),
-      'con el umbral en 5 semanas, un plan de 5 semanas ya avisa');
-    const H2 = B({ gym: [conPlan('c1', 'Maicol', '2026-09-20')],
-      config: { renov_plan_semanas: 20 } });
-    ok(!H2.visibles.some(x => String(x.key).startsWith('plan_renovar')),
-      'y con el umbral en 20 no avisa: el número manda desde la configuración');
+    // El techo se cambia sin tocar código.
+    const H = B({ gym: [conPlan('c1', 'Maicol', '2026-09-20')], config: { renov_plan_semanas: 5 } });
+    ok(renov(H).length > 0, 'con el techo en 5 semanas, un plan de 5 semanas ya está pasado');
+    const H2 = B({ gym: [conPlan('c1', 'Maicol', '2026-09-20')], config: { renov_plan_semanas: 20 } });
+    ok(renov(H2).length === 0, 'y con el techo en 20 no avisa: el número manda desde la configuración');
   }
   {
-    // Un socio dado de baja no pide plan nuevo.
     const H = B({ gym: [conPlan('c1', 'Maicol', '2026-07-15', { activo: false })] });
-    ok(!H.visibles.some(x => String(x.key).startsWith('plan_renovar')),
-      'un socio dado de baja no aparece para renovar');
+    ok(renov(H).length === 0, 'un socio dado de baja no aparece para renovar');
   }
 }
 
