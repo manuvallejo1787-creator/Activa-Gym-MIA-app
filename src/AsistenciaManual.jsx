@@ -82,6 +82,9 @@ export default function AsistenciaManual() {
         setMarcas(ms => ms.filter(x => x.id !== ya.id));
       } else {
         let motivo = null;
+        // 29/12 (caso Romaniello): con 7+ días de mora se avisa para cobrar en el
+        // momento; no frena la marca. Con 20+ (bloqueado) pide motivo.
+        if (c.cobrar && !c.bloqueado && !window.confirm(`${c.nombre} tiene la cuota vencida hace más de una semana.\nCobrale ahora en recepción antes de que entrene.\n\n¿Marcar la asistencia igual?`)) return;
         if (c.bloqueado) {
           motivo = window.prompt(`${c.nombre} tiene la cuota atrasada 20+ días y su acceso está bloqueado.\nPrimero tiene que pasar por recepción a pagar.\n\nSi igual lo dejás entrenar, escribí el motivo (ej.: "pagó hoy en efectivo", "autorizó Manu"):`, '');
           if (motivo === null) return;
@@ -156,6 +159,7 @@ export default function AsistenciaManual() {
                     {c.nombre}
                     {c.con_portal && <span style={{ color: G4, fontSize: 10 }}> · tiene portal</span>}
                     {c.bloqueado && <span style={{ color: ROJO, fontSize: 10, fontWeight: 700 }}> · CUOTA VENCIDA, cobrar antes</span>}
+                    {c.cobrar && !c.bloqueado && <span style={{ color: '#FBBF24', fontSize: 10, fontWeight: 700 }}> · cuota vencida: cobrar hoy</span>}
                     {c.plan && <span style={{ color: G4, fontSize: 10 }}> · {c.plan}</span>}
                   </span>
                   <button disabled={ocupado === Number(c.cliente_gestion_id)} onClick={() => alternar(c)}
